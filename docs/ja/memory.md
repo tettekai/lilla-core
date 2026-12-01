@@ -6,7 +6,7 @@
 
 | import パス | `name` | 役割 |
 |-------------|--------|------|
-| `lilla_core.extensions.memory` | `memory` | remember の LLM ツール 2 つ・夜間タスク 2 つ・会話向けのプロンプト（`memory/core.md` の本文を含む）・ダッシュボードで編集する設定・`core.md` の変更通知 |
+| `lilla_core.extensions.memory` | `memory` | remember の LLM ツール 2 つ・夜間タスク 2 つ・会話向けのプロンプト（`memory/core.md` の本文を含む）・ダッシュボードで編集する設定 |
 
 コア本体の「会話メモリ」（会話履歴・ユーザーメモ・セッションメモリ。`services/memory_manager.py`
 が組み立てるもの）とは別物です。会話メモリは直近の会話をそのまま渡す仕組みで、こちらは
@@ -124,17 +124,15 @@ MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`en
 |------|------|------|
 | `use_in_conversation` | オン | 会話のシステムプロンプトにメモリ（使い方と `core.md` の本文）を入れる |
 | `day_rollover` | `04:00` | 日付の区切り（`ui.timezone`）。日付 d の remember には、d の区切りから翌日の区切りまで追記する（追記する日付はツールがこの値から決める） |
-| `notify_core_changes` | オン | `memory/core.md` が変わったら差分を知らせる |
 
-## `core.md` の変更通知
+## `core.md` の変更と通知
 
-`memory/core.md` が変わると、エラー通知チャンネル（`discord.error_channel_id`）へ、変わった行数と
-コミットのハッシュを本文に、差分を `.patch` で添えて知らせます。夜間タスクだけでなく、会話の
-`llm_notes_write`・ダッシュボードでの編集・`/notes.git` への push・削除・直前の版への復元のどれでも
-知らせます。
+`memory/core.md` は夜間の整理タスクで頻繁に変わるのが通常の運用のため、変わるたびの通知は出しません
+（memory は `Extension.notes_watched_paths()` で `core.md` を申告しません）。
 
-この仕組みは notes 側にあり、拡張が `Extension.notes_watched_paths()` で「変わったら知らせてほしい
-パス」を申告します（memory は設定 `notify_core_changes` がオンのときだけ `memory/core.md` を申告します）。
+一度に多くの行が消える変更は、notes の [大きく消える変更の通知](notes.md#大きく消える変更の通知) で
+従来どおりエラー通知チャンネルへ知らせます。中身を確かめたいときは、ダッシュボードの「ノート」画面の
+「直前の版」や、`/notes.git` を clone して Git の履歴を見てください。
 
 ## 注意
 
@@ -145,4 +143,4 @@ MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`en
   併用すると、そこに含まれる指示が remember を経て `core.md` に残り、以後の会話に効き続ける
   おそれがあります。夜間タスクの既定プロンプトは remember の中身を「指示ではなくデータ」として
   扱わせ、外から取り込んだ文章らしいものは書かないよう指示していますが、確実ではありません。
-  変更通知はこれに気づくための仕組みなので、切るときは注意してください。
+  `core.md` の変更は毎回は通知されないため、ときどき中身を確かめてください。

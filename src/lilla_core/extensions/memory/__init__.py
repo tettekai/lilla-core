@@ -9,16 +9,16 @@
 この拡張が持つもの:
 - `extensions.memory` セクションのモデル（`MemoryConfig`。YAML 担当の項目は無く、節ごと
   省略できる）とその申告
-- ダッシュボードで編集する設定（`MemorySettings`。会話で使うかどうか・日付の区切り・
-  `memory/core.md` の変更通知のオン / オフ）
+- ダッシュボードで編集する設定（`MemorySettings`。会話で使うかどうか・日付の区切り）
 - `remember` コレクションのリポジトリ（`repository.py`。日中に覚えておきたいことを
   その日の分として追記する下書き）
 - remember の LLM ツール（`tools/llm_remember_*.py`）と、夜間の 2 つのタスク
   （`tools/task_memory_llm.py`。毎日の整理 `task_memory_review` と週次の core 整理
   `task_memory_compaction`）、それらの既定のツール YAML（`tool_configs/`）と既定プロンプト
   （`task_prompts/`）
-- 保存先 `notes` のトップレベルディレクトリ `memory` の宣言（`notes_directories()`）と、
-  変わったら差分を知らせてほしいパス `memory/core.md` の申告（`notes_watched_paths()`）
+- 保存先 `notes` のトップレベルディレクトリ `memory` の宣言（`notes_directories()`）。
+  `memory/core.md` は夜間の整理で頻繁に変わるのが通常の運用のため、`notes_watched_paths()` では
+  申告しない（変更のたびの通知は出さない。大量削除の警告は notes が従来どおり出す）
 - 会話向けの説明と `memory/core.md` の本文（`default_prompt()`。ja / en。本文は
   テンプレートの中で `notes("memory/core.md")` が会話のたびに読む。
   `use_in_conversation` がオフなら何も入れない）
@@ -100,7 +100,6 @@ class MemorySettings(BaseModel):
     `day_rollover` は日付の区切り（`HH:MM`、`ui.timezone` で判定）で、日付 d の remember には
     d の `day_rollover` から翌日の `day_rollover` まで追記できる。毎日の整理タスクは、
     この区切りで直前に締まった日を対象にする。
-    `notify_core_changes` は `memory/core.md` が変わったときに差分を知らせるかどうか。
 
     値は `memory.service.load_memory_settings()` で処理ごとに読む。
     """
@@ -120,15 +119,6 @@ class MemorySettings(BaseModel):
         default="04:00",
         title="日付の区切り",
         description="HH:MM（ui.timezone）。この時刻より前に覚えたことは前日の分として扱う",
-    )
-    notify_core_changes: bool = Field(
-        default=True,
-        title="core.md の変更を通知する",
-        description=(
-            "memory/core.md が変わったら（夜間タスク・会話・ダッシュボード・git push のどれでも）、"
-            "差分をエラー通知チャンネルへ送る。会話で使うときは core.md が毎回の会話で"
-            "システムプロンプトに入るため、切るときは注意"
-        ),
     )
 
     @field_validator("day_rollover", mode="before")
@@ -205,7 +195,7 @@ class MemoryExtension(Extension):
         return MemoryConfig
 
     def settings_model(self) -> type[BaseModel]:
-        """ダッシュボードで編集する設定（会話で使うか・日付の区切り・core.md の変更通知）のモデルを返す。"""
+        """ダッシュボードで編集する設定（会話で使うか・日付の区切り）のモデルを返す。"""
         return MemorySettings
 
     def default_prompt(self) -> dict[str, str]:
@@ -245,19 +235,6 @@ class MemoryExtension(Extension):
         （パスの形はこの拡張の `default_prompt()` が伝える）。
         """
         return {MEMORY_DIRECTORY: dict(NOTES_DIRECTORY_USAGE)}
-
-    async def notes_watched_paths(self) -> list[str]:
-        """設定 `notify_core_changes` がオンなら `memory/core.md` を返す（変わったら notes が差分を知らせる）。
-
-        設定を読めないときは、通知を黙って止めないようにオンとして扱う。
-        """
-        from lilla_core.extensions.memory.service import RememberError, load_memory_settings
-
-        try:
-            settings = await load_memory_settings()
-        except RememberError:
-            return [CORE_PATH]
-        return [CORE_PATH] if settings.notify_core_changes else []
 
 
 extension = MemoryExtension()
