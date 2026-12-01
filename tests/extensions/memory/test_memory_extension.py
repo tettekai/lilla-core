@@ -54,11 +54,11 @@ class TestMemorySettings:
     """ダッシュボードで編集する設定。"""
 
     def test_defaults(self) -> None:
-        """既定は会話で使う・04:00 区切り・core.md の変更を通知する。"""
+        """既定は会話で使う・04:00 区切り。core.md の変更通知の設定は持たない。"""
         s = MemorySettings()
         assert s.use_in_conversation is True
         assert s.day_rollover == "04:00"
-        assert s.notify_core_changes is True
+        assert set(MemorySettings.model_fields) == {"use_in_conversation", "day_rollover"}
 
     def test_day_rollover_is_normalized(self) -> None:
         """`6:5` は `06:05` にそろえる。"""
@@ -117,29 +117,10 @@ class TestDeclarations:
             "task_memory_review",
         ]
 
-    async def test_watched_paths_follow_the_setting(self, monkeypatch) -> None:
-        """設定がオンなら core.md を申告し、オフなら申告しない。"""
-        from lilla_core.extensions.memory import service
-
-        async def _load(on: bool):
-            return MemorySettings(notify_core_changes=on)
-
-        monkeypatch.setattr(service, "load_memory_settings", lambda: _load(True))
-        assert await MemoryExtension().notes_watched_paths() == [CORE_PATH]
-        monkeypatch.setattr(service, "load_memory_settings", lambda: _load(False))
+    async def test_does_not_watch_core_md(self) -> None:
+        """core.md は夜間の整理で頻繁に変わるため、変更の通知の対象として申告しない。"""
+        assert "notes_watched_paths" not in vars(MemoryExtension)
         assert await MemoryExtension().notes_watched_paths() == []
-
-    async def test_watched_paths_default_to_on_when_settings_are_unreadable(
-        self, monkeypatch
-    ) -> None:
-        """設定を読めないときは、通知を黙って止めないよう core.md を申告する。"""
-        from lilla_core.extensions.memory import service
-
-        async def _fail():
-            raise service.RememberError("db down")
-
-        monkeypatch.setattr(service, "load_memory_settings", _fail)
-        assert await MemoryExtension().notes_watched_paths() == [CORE_PATH]
 
 
 class TestDefaultPrompt:

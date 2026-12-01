@@ -281,17 +281,17 @@ lilla-cache-expiration-minutes: 60
 ## 申告されたファイルの変更の通知
 
 拡張は `Extension.notes_watched_paths()`（非同期）で、変わったら知らせてほしいファイルのパスを
-申告できます（[メモリ](memory.md) の拡張が `memory/core.md` に使っています）。申告されたファイルが
+申告できます。申告されたファイルが
 変わると、どの経路（LLM ツール・ダッシュボード・`/notes.git` への push・削除・復元）でも、エラー通知
 チャンネルへパス・追加と削除の行数・コミットのハッシュを書き、差分を `.patch` で添えて知らせます。
 中身の変わらない書き込みは知らせません。
 
 ```python
-class MemoryExtension(Extension):
-    name = "memory"
+class MyExtension(Extension):
+    name = "my-extension"
 
     async def notes_watched_paths(self):
-        return ["memory/core.md"]
+        return ["my-extension/settings.md"]
 ```
 
 - パスは notes の論理パス（ディレクトリは指せません）。コミットのたびに呼ぶので、設定を読んで
