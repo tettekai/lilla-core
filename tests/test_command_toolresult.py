@@ -186,7 +186,7 @@ class TestHandleToolresult:
         from lilla_core.core import config as core_config
 
         config = MagicMock()
-        config.conversation_prompt = "会話プロンプト"
+        config.load_conversation_prompt = AsyncMock(return_value="会話プロンプト")
         config.discord.my_user_id = ""
         monkeypatch.setattr(core_config, "get_config", lambda: config)
         return config
@@ -710,7 +710,7 @@ class TestToolresultAttachmentBody:
         from lilla_core.core import config as core_config
 
         config = MagicMock()
-        config.conversation_prompt = "会話プロンプト"
+        config.load_conversation_prompt = AsyncMock(return_value="会話プロンプト")
         config.discord.my_user_id = ""
         monkeypatch.setattr(core_config, "get_config", lambda: config)
         return config
@@ -791,7 +791,6 @@ class TestToolresultAttachmentBody:
         承認後は `command_handler.handle_command(original_message, ...)` で元メッセージ
         ごと渡されるため、本文が correlation_id だけでも添付を読める。
         """
-        from lilla_core.handlers import command_handler
 
         _patch_pending_repo(monkeypatch, _make_pending_record())
         bot, channel = _make_bot_with_channel()

@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, NoReturn, Protocol
+from typing import Any, Protocol
 
 import aiohttp
 
@@ -24,9 +24,20 @@ logger = logging.getLogger(__name__)
 _LLM_ERROR_PREFIX = "LLM call error"
 
 
-def _raise_llm_error(error: Exception) -> NoReturn:
-    """元例外を接頭辞付きの LLMError にラップして送出する。"""
-    raise LLMError(f"{_LLM_ERROR_PREFIX}: {error}") from error
+def _wrap_llm_error(error: Exception, provider_name: str | None = None) -> LLMError:
+    """元例外を接頭辞付きの LLMError にラップして返す。
+
+    `provider_name` を渡した場合（送信の失敗）は、元例外から失敗の種類・HTTP ステータス・
+    `Retry-After` を取り出して `LLMError` の属性に載せる。
+    """
+    kind, status, retry_after = _classify_failure(error) if provider_name else ("other", None, None)
+    return LLMError(
+        f"{_LLM_ERROR_PREFIX}: {error}",
+        provider_name=provider_name,
+        error_kind=kind,
+        status=status,
+        retry_after=retry_after,
+    )
 
 
 def _resolve_content(message: dict[str, Any]) -> str:
@@ -73,8 +84,9 @@ def _ensure_system_prompt(
 
     既に内容のある system メッセージが含まれていれば、最初のそれ（content が文字列の
     もの）の末尾へ provider_prompt を足した新しいリストを返す。含まれない場合は
-    system_prompt（未指定ならデフォルト）に provider_prompt を足して先頭に追加した
-    新しいリストを返す。渡された messages 自体は書き換えない。
+    system_prompt に provider_prompt を足して先頭に追加した新しいリストを返す
+    （未指定時の既定のシステムプロンプトは `_call` が読み込んでから渡す）。渡された
+    messages 自体は書き換えない。
     """
     if _has_system_message(messages):
         if not provider_prompt:
@@ -86,7 +98,7 @@ def _ensure_system_prompt(
                 result[i] = {**m, "content": _append_prompt(content, provider_prompt)}
                 break
         return result
-    effective_prompt = _append_prompt(system_prompt or get_config().system_prompt, provider_prompt)
+    effective_prompt = _append_prompt(system_prompt or "", provider_prompt)
     return [{"role": "system", "content": effective_prompt}, *messages]
 
 
@@ -118,7 +130,7 @@ def _get_provider(llm_name: str | None):
     return _resolve_provider(llm_name)[1]
 
 
-def _load_provider_prompt(provider, provider_name: str = "") -> str:
+async def _load_provider_prompt(provider, provider_name: str = "") -> str:
     """実際に送る具体プロバイダーの `prompt`（追記）を読み込んで返す。
 
     `provider` は `_get_provider` が返した具体プロバイダー（resolver 名の直呼びなら
@@ -133,8 +145,8 @@ def _load_provider_prompt(provider, provider_name: str = "") -> str:
     if not spec or not isinstance(spec, (str, list)):
         return ""
     config_root = get_config().env.config_root
-    text = load_text_resources(resolve_llm_provider_prompt_spec(spec, config_root), config_root)
-    return render_or_raw(text, f"llm.providers.{provider_name}.prompt").strip()
+    text = await load_text_resources(resolve_llm_provider_prompt_spec(spec, config_root), config_root)
+    return (await render_or_raw(text, f"llm.providers.{provider_name}.prompt")).strip()
 
 
 def _resolve_api_key(provider) -> str:
@@ -483,6 +495,25 @@ def _parse_retry_after(headers: Any) -> float | None:
     return max(seconds, 0.0)
 
 
+def _classify_failure(error: Exception) -> tuple[str, int | None, float | None]:
+    """送信の失敗を `(種類, HTTP ステータス, Retry-After 秒)` に分類する。
+
+    種類は `LLMError.error_kind` の値（`http` / `timeout` / `connection` /
+    `invalid_response` / `other`）。
+    """
+    if isinstance(error, aiohttp.ClientResponseError):
+        return "http", error.status, _parse_retry_after(error.headers)
+    # aiohttp の ServerTimeoutError も TimeoutError なので、接続エラーより先に判定する
+    if isinstance(error, TimeoutError):
+        return "timeout", None, None
+    if isinstance(error, (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError)):
+        return "connection", None, None
+    if isinstance(error, (ValueError, KeyError, IndexError, TypeError)):
+        # json.JSONDecodeError は ValueError の派生
+        return "invalid_response", None, None
+    return "other", None, None
+
+
 def _describe_failure(error: Exception) -> str:
     """ログ用に失敗の種類を短く表す（HTTP エラーはステータス、それ以外は例外の型名）。"""
     if isinstance(error, aiohttp.ClientResponseError):
@@ -585,13 +616,21 @@ async def _send(
 
     応答を解釈できたら、成功した試行の HTTP 送信から解釈までの所要時間と使用量を
     `record_llm_usage()` で 1 回だけ記録する（記録の失敗は結果に影響しない）。
+
+    失敗したら `LLMError` にプロバイダー名と失敗の種類を載せ、別プロバイダーへ回す対象の
+    失敗（`services/llm_provider_cooldown.py`）ならそのプロバイダーを一時的に記憶する。
+    記憶は呼び出しの経路（会話・タスク・`llm_expert`・直接呼び出し）を問わない。
     """
+    from lilla_core.services import llm_provider_cooldown
+
     ensure_llm_request_allowed(request.body)
     try:
         reply, started = await _post_with_retries(provider, request, provider_name)
         result = adapter.parse_response(json.loads(reply))
     except Exception as e:
-        _raise_llm_error(e)
+        wrapped = _wrap_llm_error(e, provider_name)
+        llm_provider_cooldown.record_failure(wrapped, provider.cooldown_seconds)
+        raise wrapped from e
     record_llm_usage(
         provider_name=provider_name,
         provider=provider,
@@ -612,11 +651,15 @@ async def _call(
     """プロバイダーを解決してアダプターを選び、組み立てて送る（公開関数の共通部分）。"""
     provider_name, provider = _resolve_provider(llm_name)
     adapter = _select_adapter(provider, api)
+    if not system_prompt and api != "responses" and not _has_system_message(messages):
+        # Chat 系は system メッセージが無ければ既定のシステムプロンプトを補う
+        # （Responses API は補わない）
+        system_prompt = await get_config().load_system_prompt()
     request = adapter.build_request(
         provider,
         messages,
         system_prompt=system_prompt,
-        provider_prompt=_load_provider_prompt(provider, provider_name),
+        provider_prompt=await _load_provider_prompt(provider, provider_name),
         tools=tools,
     )
     return await _send(adapter, provider, request, provider_name=provider_name, api=api)

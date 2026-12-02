@@ -24,9 +24,9 @@ extension = MyExtension()
 作ったモジュールは `LILLA_EXTENSIONS` に並べて読み込みます
 （[インストールと起動](getting-started.md#拡張を読み込んで起動する)）。
 
-標準機能のノート置き場（[`notes`](notes.md)。`name = "notes"`）だけは、`LILLA_EXTENSIONS` によらず
-コアが常に読み込みます（並べた拡張より前に入るため、`requires = ("notes",)` を書いても並び順を
-気にしなくて済みます）。`LILLA_EXTENSIONS` に並べても二重には読み込まず、警告を出して読み飛ばします。
+標準機能のノート置き場（[`notes`](notes.md)。`name = "notes"`）とメモリ（[`memory`](memory.md)。
+`name = "memory"`）だけは、`LILLA_EXTENSIONS` によらずコアが常に読み込みます（並べた拡張より前に
+入るため、`requires = ("notes",)` を書いても並び順を気にしなくて済みます）。`LILLA_EXTENSIONS` に並べても二重には読み込まず、警告を出して読み飛ばします。
 
 ## メソッド一覧
 
@@ -36,12 +36,12 @@ extension = MyExtension()
 | `on_message` | `on_message` の冒頭で呼ばれる。`True` を返すと以降の処理を止める |
 | `setup` | `bot.start()` の前に await される起動処理（HTTP サーバー等）。引数は `SetupContext` 1 つ（`tools` / `llm_tools` / `bot` / `config`）で、フィールドの追加は既存の拡張を壊さない |
 | `result_deliveries` | `!toolresult` の配送先を `client_type` ごとに指定。配送関数は返信本文と、保存済みの会話履歴の `SavedConversation`（`_id`・`time`）を受け取る（[下記](#結果の配送result_deliveries)） |
-| `client_prompt_providers` | `client_type` ごとのシステムプロンプト追記。形は `{client_type: [プロバイダ, ...]}` の加算式で、複数の拡張が同じ `client_type` に足せる。コアがロード順に空行区切りで連結する |
+| `client_prompt_providers` | `client_type` ごとのシステムプロンプト追記。形は `{client_type: [プロバイダ, ...]}` の加算式で、複数の拡張が同じ `client_type` に足せる。コアがロード順に空行区切りで連結する。プロバイダは同期関数でも非同期関数でもよい（非同期なら await する） |
 | `default_prompt` | この拡張のデフォルトのプロンプトを言語ごとに返す（`{"ja": ..., "en": ...}`。特定の言語は必須ではない。既定は `None`）。`client_type` によらず（`task` を除く）システムプロンプトへ入り、MongoDB の `extension_overrides` で拡張ごとに上書きできる（[拡張のデフォルトプロンプトと上書き](extension-prompt.md)） |
 | `conversation_start_hooks` | 会話処理開始前に await される非同期フック。形は `{client_type: [フック, ...]}` でプロンプトと同じく加算式。各フックは `ConversationContext`（`client_type` / `client_state` / `discord_channel_id` / `llm_name`）1 つを受け取る |
 | `tool_context_providers` | ツール実行 context への値の注入 |
 | `tool_roots` | ツールの `.py` を探す追加ディレクトリ |
-| `tool_config_roots` | 拡張が同梱する既定のツール YAML（`llm_*.yaml` / `task_*.yaml`）のディレクトリ。`${CONFIG_ROOT}/tools` に同じ stem の YAML があればそちらが丸ごと勝つ。同梱ツールを止めるにはそこに `enabled: false` の YAML を置く（[ツール契約](tools.md)）。同梱したタスクのスケジュールと定期実行の有効・無効は MongoDB の `extension_overrides` の `tasks` で拡張ごとに上書きできる（[拡張のタスクの上書き](extension-task-override.md)） |
+| `tool_config_roots` | 拡張が同梱する既定のツール YAML（`llm_*.yaml` / `task_*.yaml`）のディレクトリ。利用者は `${CONFIG_ROOT}/extensions/<拡張名>/tools/` に同じ stem の YAML で差分を重ねられ（トップレベルのキー単位。止めるなら `enabled: false`）、`${CONFIG_ROOT}/tools` に同じ stem を置くと起動時に失敗する（[ツール契約](tools.md#同梱ツールの上書き上級者向け)）。同梱したタスクのスケジュールと定期実行の有効・無効は MongoDB の `extension_overrides` の `tasks` で拡張ごとに上書きできる（[拡張のタスクの上書き](extension-task-override.md)） |
 | `locale_dirs` | 拡張が同梱する UI 文言カタログ（`{locale}.yaml`）のディレクトリ。カタログのトップレベルキーはその拡張の `name` ただ 1 つでなければならない（[下記](#ロケールカタログ)） |
 | `command_packages` | `@register_command` を探す追加パッケージ（[コマンドの実装と、Discord 以外からの実行](commands.md)） |
 | `dashboard_page` | 観測用ダッシュボードへ足すタブ 1 つ（`DashboardPage(label, group)`）。`group` は `main`（常用ナビ）か `admin`（管理メニュー）。経路は申告せず `name` から導出する（[ダッシュボードへの差し込み](extension-dashboard.md)） |
@@ -50,6 +50,7 @@ extension = MyExtension()
 | `dashboard_public_routes` | 認証の外側に載せる公開ルート（OAuth の戻り先など）。パスは `/oauth/{name}` 配下のみ。`state` の検証は拡張側の責任 |
 | `http_routes` | 共有 HTTP サーバー（ダッシュボードとは別ポート）に足すルート（`HttpRoute(method, path, handler, auth)`）。パスの接頭辞に制約は無く、`auth` は `bearer`（既定）/ `public` / `deferred`（[共有 HTTP サーバー](http-server.md)） |
 | `notes_directories` | ノート置き場 `notes` で書き込むトップレベルディレクトリと用途（`ja` / `en`）を「名前 → 用途」で宣言する。宣言したディレクトリの配下だけに書ける（[ノート置き場](notes.md)） |
+| `notes_watched_paths` | ノート置き場 `notes` で、変わったら差分を知らせてほしいファイルのパスを返す（非同期。コミットのたびに呼ぶ）（[ノート置き場](notes.md#申告されたファイルの変更の通知)） |
 | `file_storages` | テキストファイルの保存先（`FileStorage` の実装）を「名前 → 実装」で申告する。利用側は `get_file_storage(name)` / `list_file_storages()` で引く（[保存先の共通インタフェース](file-storage.md)） |
 | `config_model` | この拡張が足す YAML セクションのモデル 1 つ（足さないなら `None`）。置き場は `extensions.<name のハイフンをアンダースコアにしたもの>`（`google-oauth` なら `cfg.extensions.google_oauth`）（[設定の合成](extension-config.md)） |
 | `settings_model` | ダッシュボードで編集する設定（設定の本体）のモデル 1 つ（持たないなら `None`）。MongoDB の `extension_settings` に保存し、`load_settings()` で処理ごとに読む。全項目に既定値が必要で、`config_model()` と同じ項目は持てない（[画面で管理する拡張の設定](extension-settings.md)） |

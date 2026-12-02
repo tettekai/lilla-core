@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from lilla_core.testing import use_extensions, write_minimal_lilla_yaml
@@ -169,7 +169,9 @@ class TestDefaultPrompt:
         assert "llm_diary_draft_get" in text
         assert "llm_diary_draft_set" in text
         assert "moodscore" in text
-        assert "04:00" in text
+        assert "{{ settings.day_rollover }}" in text
+        assert "date はツールの引数で必ず指定" not in text
+        assert "Always pass date" not in text
 
     @pytest.mark.parametrize("locale", ["ja", "en"])
     def test_refers_to_default_tool_names(self, locale: str) -> None:
@@ -187,7 +189,10 @@ class TestDefaultPrompt:
         text = diary.extension.default_prompt()[locale]
 
         assert "<<" in text
-        assert re.findall(r"\{\{(.*?)\}\}", text) == [" settings.faircopy_path "]
+        assert re.findall(r"\{\{(.*?)\}\}", text) == [
+            " settings.day_rollover ",
+            " settings.faircopy_path ",
+        ]
 
     def test_passes_core_validation(self, diary_config_root: Path) -> None:
         """コアの登録時の検証（形・言語の選択）を通る。"""
@@ -198,49 +203,55 @@ class TestDefaultPrompt:
 
 
 
-def _render(locale: str, **values: object) -> str:
+async def _render(locale: str, **values: object) -> str:
     """会話向けの説明を、コアと同じ Jinja2 の展開で `DiarySettings` の値を入れて返す。"""
     from lilla_core.extensions.diary import DiarySettings
     from lilla_core.services.prompt_template import render_prompt, settings_for_template
 
     settings = settings_for_template(DiarySettings(**values))
-    return render_prompt(diary.extension.default_prompt()[locale], settings)
+    return await render_prompt(diary.extension.default_prompt()[locale], settings)
 
 
 class TestDefaultPromptRendering:
     """設定から組み立てる清書の保存先の説明。"""
 
     @pytest.mark.parametrize("locale", ["ja", "en"])
-    def test_default_settings_show_faircopy_path(self, locale: str) -> None:
+    async def test_default_settings_show_faircopy_path(self, locale: str) -> None:
         """既定の設定では、notes の `diary/` + 既定の `faircopy_path` と読み方を載せる。"""
-        text = _render(locale)
+        text = await _render(locale)
 
         assert "diary/{year}/{month}/{date}.md" in text
         assert "llm_notes_read" in text
         assert "YYYY-MM-DD" in text
-        assert text.count("llm_diary_draft_get") == 2
+        assert "04:00" in text
+        assert text.count("llm_diary_draft_get") == 3
 
     @pytest.mark.parametrize("locale", ["ja", "en"])
-    def test_custom_path_follows_settings(self, locale: str) -> None:
+    async def test_day_rollover_follows_settings(self, locale: str) -> None:
+        """日記日の切り替わり時刻は設定の値を載せる。"""
+        assert "06:30" in await _render(locale, day_rollover="06:30")
+
+    @pytest.mark.parametrize("locale", ["ja", "en"])
+    async def test_custom_path_follows_settings(self, locale: str) -> None:
         """`faircopy_path` を変えると説明のパスも変わる（先頭の `diary/` も読み替えない）。"""
-        assert "diary/journal/{date}.md" in _render(locale, faircopy_path="journal/{date}.md")
-        assert "diary/diary/{date}.md" in _render(locale, faircopy_path="diary/{date}.md")
+        assert "diary/journal/{date}.md" in await _render(locale, faircopy_path="journal/{date}.md")
+        assert "diary/diary/{date}.md" in await _render(locale, faircopy_path="diary/{date}.md")
 
     @pytest.mark.parametrize("locale", ["ja", "en"])
-    def test_faircopy_off_hides_location(self, locale: str) -> None:
+    async def test_faircopy_off_hides_location(self, locale: str) -> None:
         """清書がオフなら保存先の説明を出さず、下書きの説明だけを残す（末尾に空行も残さない）。"""
-        text = _render(locale, faircopy_storage=[])
+        text = await _render(locale, faircopy_storage=[])
 
         assert "llm_notes_read" not in text
         assert "llm_diary_draft_set" in text
-        assert text.count("llm_diary_draft_get") == 1
+        assert text.count("llm_diary_draft_get") == 2
         assert text == text.rstrip()
 
     @pytest.mark.parametrize("locale", ["ja", "en"])
     @pytest.mark.parametrize("storage", [["notes"], []])
-    def test_rendered_without_template_syntax(self, locale: str, storage: list[str]) -> None:
+    async def test_rendered_without_template_syntax(self, locale: str, storage: list[str]) -> None:
         """展開後の本文に Jinja2 の記法が残らない。"""
-        text = _render(locale, faircopy_storage=storage)
+        text = await _render(locale, faircopy_storage=storage)
 
         assert not any(token in text for token in ("{{", "{%", "%}", "}}"))
 
@@ -383,16 +394,14 @@ class TestBundledToolConfigs:
         assert tools["llm_diary_draft_get"]["supported_client_type"] == "all"
         assert tools["llm_diary_draft_set"]["supported_client_type"] == "all"
 
-    def test_user_yaml_replaces_bundled_one(self, diary_config_root: Path) -> None:
-        """同じ stem の YAML を `${CONFIG_ROOT}/tools` に置くと同梱分が置き換わる。"""
-        tools_dir = diary_config_root / "tools"
-        tools_dir.mkdir()
+    def test_override_yaml_is_merged_into_bundled_one(self, diary_config_root: Path) -> None:
+        """`${CONFIG_ROOT}/extensions/diary/tools/` の差分が同梱分に重なる。"""
+        tools_dir = diary_config_root / "extensions" / "diary" / "tools"
+        tools_dir.mkdir(parents=True)
         (tools_dir / "llm_diary_draft_get.yaml").write_text(
-            "type: llm_diary_draft_get\nsupported_client_type: task\n", encoding="utf-8"
+            "supported_client_type: task\n", encoding="utf-8"
         )
-        (tools_dir / "llm_diary_draft_set.yaml").write_text(
-            "type: llm_diary_draft_set\nenabled: false\n", encoding="utf-8"
-        )
+        (tools_dir / "llm_diary_draft_set.yaml").write_text("enabled: false\n", encoding="utf-8")
 
         tools = self._load(diary_config_root)
 

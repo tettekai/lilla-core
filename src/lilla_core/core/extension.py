@@ -8,7 +8,7 @@
 import できなければ公式拡張パック（`lilla_core.extensions.google_oauth`）を
 補ってもう一度だけ試す短縮名記法にも対応する（`_import_extension_module()`）。
 
-`BUILTIN_EXTENSION_MODULES` に挙げた拡張（ノート置き場 `notes`）は標準機能で、
+`BUILTIN_EXTENSION_MODULES` に挙げた拡張（ノート置き場 `notes` とメモリ `memory`）は標準機能で、
 `LILLA_EXTENSIONS` に並べなくても `load_extensions()` が常に先頭へ読み込む。
 `LILLA_EXTENSIONS` に残っていたら、二重登録にせず警告して読み飛ばす。
 
@@ -82,7 +82,10 @@ EXTENSIONS_ENV_VAR = "LILLA_EXTENSIONS"
 #: `LILLA_EXTENSIONS` によらず `load_extensions()` が常に読み込む標準機能のモジュール。
 #: 実装は公式拡張パックと同じ `Extension` 契約で書かれており、コア本体はモジュールを
 #: 直接 import せず、ここに挙げた import パスを文字列で読む。
-BUILTIN_EXTENSION_MODULES: tuple[str, ...] = ("lilla_core.extensions.notes",)
+BUILTIN_EXTENSION_MODULES: tuple[str, ...] = (
+    "lilla_core.extensions.notes",
+    "lilla_core.extensions.memory",
+)
 
 #: 各拡張モジュールが `Extension` インスタンスを export する属性名。
 EXTENSION_ATTR = "extension"
@@ -188,7 +191,7 @@ RESERVED_EXTENSION_NAMES = frozenset(
 # 型エイリアス（可読性向上目的のためだけ）
 StartupRepoFactory = Callable[[], Any]
 DeliveryFn = Callable[[str, "SavedConversation"], Awaitable[None]]
-PromptProvider = Callable[[], str]
+PromptProvider = Callable[[], str | Awaitable[str]]
 ConversationStartHook = Callable[["ConversationContext"], Awaitable[None]]
 ContextValueProvider = Callable[[], Any]
 
@@ -525,11 +528,11 @@ class Extension:
     def tool_config_roots(self) -> list[Path]:
         """この拡張が同梱する既定のツール YAML（`llm_*.yaml` / `task_*.yaml`）のディレクトリを返す。
 
-        ローダーは「拡張の `tool_config_roots()`（ロード順）→ `${CONFIG_ROOT}/tools`」の
-        順に YAML を集め、同じファイル名（stem）は `${CONFIG_ROOT}/tools` 側が丸ごと
-        上書きする（利用者の設定が常に勝つ）。拡張どうしで同じ stem を同梱した場合は
-        fail-fast する。利用者が同梱ツールを無効化したいときは、`${CONFIG_ROOT}/tools` に
-        同名の YAML を置いて `enabled: false` と書く。
+        利用者は `${CONFIG_ROOT}/extensions/<拡張名>/tools/` に同じ stem の YAML を置くと、
+        同梱分へトップレベルのキー単位で差分を重ねられる（無効化するなら `enabled: false`。
+        `type` は省略できる）。`${CONFIG_ROOT}/tools` に同梱分と同じ stem を置く・同梱して
+        いない stem の差分を置く・拡張どうしで同じ stem を同梱する、はいずれもロード時に
+        fail-fast する。
         """
         return []
 
@@ -630,6 +633,21 @@ class Extension:
         """
         return {}
 
+    async def notes_watched_paths(self) -> list[str]:
+        """ノート置き場（`notes`）で、変わったら差分を知らせてほしいファイルのパスを返す。
+
+        notes は書き込み（LLM ツール・ダッシュボード・`/notes.git` への push など、どの経路でも）で
+        コミットするたびに、ロード済みのすべての拡張のこのメソッドを await し、返ったパスの
+        ファイルが変わっていれば差分を `notify_warning`（エラー通知チャンネル）で知らせる。
+        通知の本文と添付は notes が組み立てる。
+
+        パスは notes の論理パス（`memory/core.md` のような `/` 区切りの相対パス。ディレクトリは
+        指せない）。コミットのたびに呼ぶため、設定を読んで返すパスを変えてよい（通知を切るなら
+        空のリストを返す）。例外・形の正しくないパスは WARNING ログを出して無視し、書き込みの
+        結果は変えない。
+        """
+        return []
+
     def startup_repos(self) -> list[StartupRepoFactory]:
         """`on_ready` で `init_collection()` を呼ぶリポジトリファクトリを返す。"""
         return []
@@ -655,7 +673,9 @@ class Extension:
         """システムプロンプトへ追記する文字列のプロバイダを `client_type` ごとにリストで返す。
 
         同じ `client_type` に複数の拡張が足せる（加算式）。コアは全拡張分を
-        ロード順に連結し、各プロバイダの戻り値を空行区切りで追記する。
+        ロード順に連結し、各プロバイダの戻り値を空行区切りで追記する。プロバイダは
+        同期関数でも非同期関数（コルーチンを返すもの）でもよく、非同期なら await する
+        （中で `load_text_resources` を await できる）。
         """
         return {}
 
@@ -1663,7 +1683,7 @@ def load_extensions(spec: str | None = None) -> list[Extension]:
     （`_import_extension_module`）。公式拡張パック向けの短縮記法で、`.` を含む
     パス（第三者パックや、すでにフルパスで書いた公式拡張）には適用しない。
 
-    `BUILTIN_EXTENSION_MODULES` の拡張（標準機能のノート置き場 `notes`）は `spec` に
+    `BUILTIN_EXTENSION_MODULES` の拡張（標準機能のノート置き場 `notes` とメモリ `memory`）は `spec` に
     よらず常に先頭へ読み込む（他の拡張が `requires` で依存しても並び順を気にせずに
     済むため）。`spec` に同じ拡張が書かれていたら（短縮名・フルパスのどちらでも）、
     二重登録で落とさずに WARNING を出して読み飛ばす。

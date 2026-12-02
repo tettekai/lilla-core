@@ -68,7 +68,7 @@ text is not saved).
 
 | Method and path | What it does |
 |------|------|
-| `POST /api/admin/prompt-preview` | Body: `{"text": text, "target": {"type": "skill"}}` or `{"text": text, "target": {"type": "extension", "name": extension_name}}`. A skill is trimmed of surrounding whitespace as on save and expanded with `current_hour` only; an extension prompt is expanded with the current settings (secrets excluded). Success is 200 with `{"rendered": expanded text \| null, "comments": [{"line", "text"}], "settings_unavailable": boolean}` (`rendered` is `null` when the settings could not be read and expansion was skipped). If it cannot be expanded, 400 with `{"error": reason}`. 404 for an extension that is not loaded or has no default prompt |
+| `POST /api/admin/prompt-preview` | Body: `{"text": text, "target": {"type": "skill"}}` or `{"text": text, "target": {"type": "extension", "name": extension_name}}` or `{"text": text, "target": {"type": "task", "name": extension_name, "task": tool_name}}`. A skill is trimmed of surrounding whitespace as on save and expanded with `current_hour` only; an extension prompt is expanded with the current settings (secrets excluded). A task prompt is expanded with dummy values: `[variable_name]` for the variables the task passes and `[notes: path]` for `notes("path")`; no actual data is read (404 if it is not an LLM task of that extension). Success is 200 with `{"rendered": expanded text \| null, "comments": [{"line", "text"}], "settings_unavailable": boolean}` (`rendered` is `null` when the settings could not be read and expansion was skipped). If it cannot be expanded, 400 with `{"error": reason}`. 404 for an extension that is not loaded or has no default prompt |
 
 ### Using the component (for dashboard developers)
 
@@ -163,7 +163,7 @@ Settings (top-right menu, `#/settings`) switches between three items in the left
 | Menu | Hash | What it shows |
 |------|------|------|
 | General | `#/settings` | A summary of how the core currently behaves (display language, timezone, LLM providers and the one in use, tool disabling, the internal scheduler, the listen addresses of the dashboard and the shared HTTP server, loaded extensions). **Read-only**; the source of truth is `lilla.yaml` (there is no path to change it from the screen, so it is not managed twice). Secrets (values from `.env`) and provider URLs are not shown |
-| Built-in features (currently Notes) | `#/settings/{name}` | Settings of the built-in extensions (`BUILTIN_EXTENSION_MODULES`). They are not in the extensions list but sit beside General |
+| Built-in features (currently Notes and Memory) | `#/settings/{name}` | Settings of the built-in extensions (`BUILTIN_EXTENSION_MODULES`). They are not in the extensions list but sit beside General |
 | Extensions | `#/settings/extensions` | The list of the other loaded extensions. Extensions with nothing to configure are listed too, and those from the official extension pack carry an "Official" mark. Selecting one opens its settings at `#/settings/extensions/{name}` |
 
 The list and headings use the extension's display name (`Extension.display_name()`; `name` if
@@ -195,13 +195,21 @@ never change the code or the bundled defaults). Sections with nothing to edit ar
   warning is shown and the default is used, so save again or press "Reset to default". It takes
   effect from the next conversation ([Extension default prompts and overrides](extension-prompt.md))
 - **Scheduled tasks**: for each scheduled task the extension bundles and that is loaded,
-  you can override only `schedule` (crontab) and whether the periodic run is enabled. The
-  crontab is interpreted in `ui.timezone`. Disabling only stops the periodic run; manual
+  you can override `schedule` (crontab) and whether the periodic run is enabled (the prompt of
+  an LLM task is the next item). The crontab is interpreted in `ui.timezone`. Disabling only stops the periodic run; manual
   runs with `!runtask` still work. Tasks not loaded because the tool YAML says
   `enabled: false` do not appear and cannot be revived from here. Core tasks and other
   extensions' tasks are out of scope. Saving applies to the scheduler immediately (running
   jobs are not stopped); if applying fails, the screen shows the failure and "Re-apply"
   retries ([Overriding an extension's tasks](extension-task-override.md))
+- **Scheduled task prompts**: tasks that use an LLM get a "Prompt" field below their row. The
+  input is the same [prompt override component](#prompt-override-component) as the extension
+  prompt, so you can choose append or replace. An empty text in replace mode cannot be saved.
+  The preview expands the variables the task passes as `[variable_name]` dummy values and
+  `notes("path")` as `[notes: path]`, and does not read actual data (remember entries or notes).
+  Saving does not apply anything to the scheduler; the prompt is used from the next run
+  (including `!runtask`). A task whose override file sets `prompt` shows ⚠️ "The config file
+  value takes precedence"
 
 A save validates the whole request and writes it in one update; if anything is invalid
 (an unknown key, a wrong type, a task out of scope, a value that is not a crontab, an unknown
@@ -214,8 +222,8 @@ APIs used by the screen (all require login):
 |------|------|
 | `GET /api/admin/settings/general` | The contents of General (read-only; contains no secrets or provider URLs) |
 | `GET /api/admin/extensions` | All loaded extensions: `name`, `display_name`, `kind` (`builtin` / `official` / `external`), whether editable (`editable`), the hash of its settings screen (`settings_hash`), the hash of its own screen (`page_hash`; `null` if it has none), and so on |
-| `GET /api/admin/extensions/{name}` | The prompt and task defaults, overrides and effective values, plus the values currently on the scheduler. The prompt carries `default` / `default_locale` / `overridden` / `mode` / `text` (has a value only when an override exists) / `invalid` / `effective` (the default and the typed text joined by a blank line, unexpanded, for display) / `template_variables`. Also includes the on-screen settings (`settings`: fields, values, whether saved, errors) |
-| `PATCH /api/admin/extensions/{name}/overrides` | Saves overrides. Body: `{"prompt": {"mode": "append" \| "replace", "text": string} \| null, "tasks": {tool_name: {"schedule": string \| null, "enabled": boolean \| null}}}`. Omitted keys are left unchanged and `null` deletes an override. In the response, `saved` says whether saving succeeded and `tasks_apply` the result of applying (`applied` / `scheduler_not_running` / `scheduler_disabled` / `failed`; `null` if no task was changed). `prompt` needs both `mode` and `text` and accepts no other keys (the former single-string format is a 400 too). The syntax check and trial expansion cover only `text` |
+| `GET /api/admin/extensions/{name}` | The prompt and task defaults, overrides and effective values, plus the values currently on the scheduler. An LLM task has a `prompt` section in the same shape as the extension prompt (`template_variables` are that task's variables); other tasks have `null`. The prompt carries `default` / `default_locale` / `overridden` / `mode` / `text` (has a value only when an override exists) / `invalid` / `effective` (the default and the typed text joined by a blank line, unexpanded, for display) / `template_variables`. Also includes the on-screen settings (`settings`: fields, values, whether saved, errors) |
+| `PATCH /api/admin/extensions/{name}/overrides` | Saves overrides. Body: `{"prompt": {"mode": "append" \| "replace", "text": string} \| null, "tasks": {tool_name: {"schedule": string \| null, "enabled": boolean \| null, "prompt": {"mode", "text"} \| null}}}`. Omitted keys are left unchanged and `null` deletes an override. In the response, `saved` says whether saving succeeded and `tasks_apply` the result of applying (`applied` / `scheduler_not_running` / `scheduler_disabled` / `failed`; `null` if no task was changed). `prompt` needs both `mode` and `text` and accepts no other keys (the former single-string format is a 400 too). The syntax check and trial expansion cover only `text` (a task `prompt` is trial-expanded with dummy values, and an empty text in replace mode is a 400). Changing only a task's `prompt` applies nothing to the scheduler |
 | `POST /api/admin/extensions/{name}/tasks/apply` | Re-applies the saved task overrides (503 on failure) |
 | `POST /api/admin/prompt-preview` | The result of trial-expanding an override text ([Jinja2 template input field](#jinja2-template-input-field)) |
 | `PUT /api/admin/extensions/{name}/settings` | Saves the whole on-screen settings. Body: `{"values": {field: value}}`. Invalid input returns 400 (`errors` holds a reason per field) and saves nothing. 404 for an extension that declares no settings |

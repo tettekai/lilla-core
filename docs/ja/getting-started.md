@@ -2,7 +2,7 @@
 
 ## 動作要件
 
-- Python 3.12 以上
+- Python 3.12 以上（開発・既定の実行環境は 3.14）
 - MongoDB（会話履歴・ユーザーメモ等の永続化に使用）
 - Discord Bot トークン（Discord 側の設定は [Discord ボットのセットアップ](discord-bot-setup.md) を参照）
 
@@ -76,7 +76,7 @@ python -m lilla_core.bot
 拡張の書き方は [拡張の基本](extensions.md) を参照してください。公式拡張パック
 （`lilla_core.extensions` 配下）はモジュール名だけの短縮記法でも指定できます
 （[Google OAuth / Google Calendar](google.md#有効化)）。
-標準機能のノート置き場（[`notes`](notes.md)）は `LILLA_EXTENSIONS` に書かなくても常に読み込まれます。
+標準機能のノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）は `LILLA_EXTENSIONS` に書かなくても常に読み込まれます。
 
 ## テスト
 

@@ -173,12 +173,31 @@ class DiaryExtension(Extension):
 
 ## LLM ツール
 
-`${CONFIG_ROOT}/tools` に YAML を置いたものだけ有効になります（同梱はしません）。
-通常会話で使うには `tools.sets.main` にも並べます。
+4 つのツールの YAML は notes に同梱しており、ホストが何も置かなくてもロードされます。
+ロードされたツールは、タスクの `available_tools` や共有 HTTP サーバーの `POST /api/tools/call` から呼べます。
+
+ただし、**同梱しただけでは通常会話の LLM には見えません**。通常会話で LLM に渡すのは `tools.sets.main` に
+並べたツールだけなので、会話で使うときは今までどおり並べます。
 
 ```yaml
-# ${CONFIG_ROOT}/tools/llm_notes_read.yaml
-type: llm_notes_read
+# lilla.yaml
+tools:
+  sets:
+    main:
+      - llm_notes_list
+      - llm_notes_read
+      - llm_notes_write
+      - llm_notes_search
+```
+
+変えるときは `${CONFIG_ROOT}/extensions/notes/tools/` に同じ stem の YAML を置き、変えたいキーだけを
+書きます（説明文を変えるときなど。[ツール契約](tools.md#同梱ツールの上書き上級者向け)）。
+`enabled: false` と書けば、そのツールだけロードしません（たとえば読み取りだけにしたいときは
+`llm_notes_write` を止めます）。
+
+```yaml
+# ${CONFIG_ROOT}/extensions/notes/tools/llm_notes_write.yaml
+enabled: false
 ```
 
 | ツール YAML | 関数名 | 内容 |
@@ -202,6 +221,45 @@ type: llm_notes_read
 開けないなどの想定外のエラーは、例外の文字列を LLM へ返さず、汎用の文言にして
 エラー通知チャンネルへ流します。
 
+### 読んだノートを会話に残す（キャッシュ）
+
+ノートの先頭の FrontMatter に `lilla-cache-expiration-minutes`（正の整数・分）を書くと、
+`llm_notes_read` でそのノートを読んだ結果を、その分数のあいだ会話のコンテキストに残します
+（ツールのキャッシュ `tool_cache`。同梱の YAML は `cache.mode: auto`）。同じ話題が続くときに
+読み直さずに済み、ツール呼び出しの回数も減ります。
+
+```markdown
+---
+lilla-cache-expiration-minutes: 60
+---
+
+ここから本文
+```
+
+- キャッシュするのは FrontMatter を除いた本文の全文です（`offset` / `limit` / `max_read_chars` で
+  切り詰める前）。キーはノートのパスで、会話には `### llm_notes_read(パス)` の見出しで入ります
+- FrontMatter やこのキーが無いノートはキャッシュしません。値が正の整数でない（0 以下・文字列・
+  小数など）か FrontMatter を読めないときは、WARNING ログを出してキャッシュしません。どちらでも
+  読み取りの結果は変わりません
+- ノートが書き換わると（LLM・ダッシュボードの書き込み、削除、直前の版への復元、Git の push）、
+  そのノートのキャッシュはすぐ消えます。次に `llm_notes_read` で読んだときに新しい内容で
+  キャッシュし直します。変わっていないノートのキャッシュは残ります
+  （読み取りの最中に同じノートへ書き込みがあったときだけは、まれに読む前の内容が有効期限まで
+  残ることがあります。読み取りとキャッシュの保存は書き込みと排他にしていないためです）
+- キャッシュを消せなかったとき（MongoDB に届かないなど）は WARNING ログを出すだけで、書き込みは
+  成功のままです。その場合、古い内容は有効期限が切れるまで残ります
+
+## プロンプトに読み込む
+
+`prompt.system` などの source spec に `file:$notes/...` / `dir:$notes/...` と書くと、
+ノートをシステムプロンプトへ入れられます。組み立てのたびに最新を読むため、書き込みは次の
+会話から効きます。書き方と、無いとき・パスが不正なときの扱いは
+[プロンプトの読み込み元](prompt-sources.md#notes-から読む) を見てください。
+
+プロンプトの本文（Jinja2 のテンプレート）の中からは `{{ notes("memory/core.md") }}` のように
+関数 `notes()` でも読めます。拡張のプロンプトやスキルなど、source spec を書けない場所でも使えます
+（[プロンプトのテンプレート](prompt-template.md#ノートを読むnotes)）。
+
 ## 直前の版
 
 「直前の版」は、そのファイルを最後に変えたコミットの 1 つ前の内容です（Git の履歴から読みます）。
@@ -219,6 +277,26 @@ type: llm_notes_read
 通知には、パス・追加と削除の行数・コミットのハッシュを書き、差分（unified diff）を `.patch` の
 添付ファイルにします（長すぎる差分は切り詰めます）。書き込みそのものは止めないので、意図しない
 変更だったときは「直前の版」から戻すか、コミットのハッシュを手がかりに Git から取り出してください。
+
+## 申告されたファイルの変更の通知
+
+拡張は `Extension.notes_watched_paths()`（非同期）で、変わったら知らせてほしいファイルのパスを
+申告できます。申告されたファイルが
+変わると、どの経路（LLM ツール・ダッシュボード・`/notes.git` への push・削除・復元）でも、エラー通知
+チャンネルへパス・追加と削除の行数・コミットのハッシュを書き、差分を `.patch` で添えて知らせます。
+中身の変わらない書き込みは知らせません。
+
+```python
+class MyExtension(Extension):
+    name = "my-extension"
+
+    async def notes_watched_paths(self):
+        return ["my-extension/settings.md"]
+```
+
+- パスは notes の論理パス（ディレクトリは指せません）。コミットのたびに呼ぶので、設定を読んで
+  返すパスを変えられます（通知を切るなら空のリストを返します）
+- 例外・形の正しくないパスは WARNING ログを出して無視し、書き込みの結果は変えません
 
 ## Git で clone / fetch / push する
 
@@ -284,7 +362,7 @@ push は通常の書き込みと同じロックで 1 つずつ処理し、検査
 Git の公開には有効 / 無効の設定がなく、notes が読み込まれていれば（＝常に）載ります。読み取りと
 書き込みの権限の区別も無く、有効なトークンならどれでも clone と push ができます。理由は次のとおりです。
 
-- 同じトークンで `POST /api/tools/call` から notes のツール（YAML を置いて有効にしたもの）も呼べるため、
+- 同じトークンで `POST /api/tools/call` から notes のツール（同梱またはホストの YAML でロードされたもの）も呼べるため、
   Git だけを分けても、トークンが漏れたときに失うものはほとんど変わりません
 - push は上のとおり通常の書き込みと同じ守りを通ります
 - 使うときだけ有効にする設定は、戻し忘れると意味がなくなります

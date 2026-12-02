@@ -32,7 +32,7 @@ like with the same `type` but different `schedule` / `target` / `prompt`.
 - `llm_provider` … **required**. A provider name from `llm.providers`. Startup fails if
   it is missing
 - `prompt` … **required**. Passed straight through as a
-  [`file:` / `dir:` source spec](tools.md). `dir:` concatenates the `.md` / `.txt` files
+  [`file:` / `dir:` source spec](prompt-sources.md). `dir:` concatenates the `.md` / `.txt` files
   in that directory in ascending file-name order. Startup fails if it is missing
 - `available_tools` … optional. The allow-list of tools the LLM sees on this run (see
   below). If the key is missing, the task starts up with no tools. Startup fails if the
@@ -102,3 +102,14 @@ short interval does not mean more notifications. Write the prompt so that it rep
 just `NO_NOTIFICATION` when no notification is needed.
 
 For how task tools work in general, see [the tool contract](tools.md).
+
+## Passing variables from a subclass
+
+A task tool that inherits `ScheduledLlmTask` can override `_template_variables(context)` (async)
+to add variables to the prompt expansion (so values you do not want the LLM to compute, such as
+the target date, are decided in code and passed in). The return value is a dict of "variable
+name → value", and each value is output as-is as an already-expanded value (braces inside the
+value are not expanded again). Returning `None` makes that run do nothing without calling the
+LLM (only an INFO log). Names that match the common ones (`current_hour` / `notes`) cannot be
+used (expansion fails and the text is used as loaded). The nightly tasks of
+[Memory](memory.md) work this way.

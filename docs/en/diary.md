@@ -23,14 +23,15 @@ There is no ordering constraint when you list it with other extensions. notes is
 feature that is always loaded, so you do not need to list notes for the fair copy.
 
 The tool YAML and task YAML ship with the extension, so the following are loaded even if you do
-not put them in `${CONFIG_ROOT}/tools` (a YAML with the same stem in `${CONFIG_ROOT}/tools`
-replaces the bundled one entirely; to stop one, use `enabled: false`).
+not put them in `${CONFIG_ROOT}/tools` (to change one, put a YAML with the same stem in
+`${CONFIG_ROOT}/extensions/diary/tools/` and write only the keys you want to change; to stop one,
+use `enabled: false`. See [Tool contracts](tools.md#overriding-bundled-tools-advanced)).
 
 | stem | Kind | Contents |
 |------|------|----------|
-| `llm_diary_draft_get` | LLM tool | Returns the day's draft. If there is none, creates it from the template and fills `<<date>>` with the date and weekday (e.g. `2026-09-28 (Mon)`) |
-| `llm_diary_draft_set` | LLM tool | Replaces the day's draft as a whole. Does not save outside the writable time window, or if the template's fixed text has been broken |
-| `llm_diary_draft_faircopy_get` | LLM tool (task only) | Returns a fair copy with the remaining holes of the draft replaced by `-` (`<<moodscore>>` is kept). Does not save. `supported_client_type: task`, so it does not appear in normal conversation |
+| `llm_diary_draft_get` | LLM tool | Returns the draft for the given date. `date` (`YYYY-MM-DD`) is optional; if omitted, the current diary day. If there is none, creates it from the template and fills `<<date>>` with the date and weekday (e.g. `2026-09-28 (Mon)`) |
+| `llm_diary_draft_set` | LLM tool | Replaces the current diary day's draft as a whole. The date is not taken as an argument but determined from `day_rollover`, and the written date is returned as `date`. Does not save if the template's fixed text has been broken (including when the date line does not match because the draft was fetched before the rollover) |
+| `llm_diary_draft_faircopy_get` | LLM tool (task only) | Returns a fair copy of the draft for the given date (the current diary day if omitted), with the remaining holes replaced by `-` (`<<moodscore>>` is kept). Does not save. `supported_client_type: task`, so it does not appear in normal conversation |
 | `task_hearing_diary` | Task (`type: task_diary_llm`) | Every day at 22:00. Looks at the day's draft and asks mainly about items not yet filled in |
 | `task_write_diary` | Task (`type: task_diary_faircopy`) | Every day at 03:30. Writes the previous day's fair copy to notes without going through the LLM |
 
@@ -125,7 +126,7 @@ notes' Git repository.
 - notes can only be written under directories declared by loaded extensions. If you remove
   `diary` from `LILLA_EXTENSIONS`, `diary/` also disappears from where notes can be written.
 - Change the time on the dashboard's Settings page under `tasks.task_write_diary`, and the
-  destination in `${CONFIG_ROOT}/tools/task_write_diary.yaml` (`type: task_diary_faircopy` and
+  destination in `${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml` (write only
   `target`).
 
 ### Using another destination
@@ -136,7 +137,7 @@ write-out steps in `prompt`). `task_diary_llm` is only for the hearing (`task_he
 other stems cause a startup error.
 
 ```yaml
-# ${CONFIG_ROOT}/tools/task_write_diary.yaml (replaces the bundled fair copy task entirely)
+# ${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml (swaps the type of the bundled fair copy task)
 type: task_scheduled_llm
 schedule: "30 3 * * *"
 llm_provider: REPLACE_ME
@@ -161,14 +162,15 @@ the same stem are also filled with these defaults.
 | `available_tools` | `["$main"]` |
 
 Replies arrive as normal conversation and are reflected into the draft with
-`llm_diary_draft_set`. You can also change the time and stop the scheduled run on the dashboard's
+`llm_diary_draft_set`. You can also change the time, stop the scheduled run, and append to or
+replace the prompt on the dashboard's
 Settings page under `tasks.task_hearing_diary`
 ([Overriding an extension's tasks](extension-task-override.md)).
 
 ## Prompt for conversations
 
 The `diary` extension carries a conversation-facing description (when to read and write the
-draft, how to treat holes, not guessing `moodscore`, how to pick the date) in `default_prompt()`
+draft, how to treat holes, not guessing `moodscore`, that the diary day switches at `day_rollover`) in `default_prompt()`
 in ja / en ([Extension default prompts and overrides](extension-prompt.md)).
 
 - When the fair copy storage is on, it also includes where the fair copy goes (`diary/` +

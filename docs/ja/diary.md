@@ -19,14 +19,15 @@ export LILLA_EXTENSIONS=diary
 清書のために notes を並べる必要はありません。
 
 ツール YAML とタスク YAML は拡張に同梱しているので、`${CONFIG_ROOT}/tools` に置かなくても
-次のものが読み込まれます（同じ stem の YAML を `${CONFIG_ROOT}/tools` に置くと、同梱分を丸ごと
-置き換えます。止めるなら `enabled: false`）。
+次のものが読み込まれます（変えるときは `${CONFIG_ROOT}/extensions/diary/tools/` に同じ stem の
+YAML を置き、変えたいキーだけを書きます。止めるなら `enabled: false`。
+[ツール契約](tools.md#同梱ツールの上書き上級者向け)）。
 
 | stem | 種類 | 内容 |
 |------|------|------|
-| `llm_diary_draft_get` | LLM ツール | その日の下書きを返す。無ければテンプレートから作り、`<<date>>` を曜日付きの日付（例: `2026-09-28 (月)`）で埋める |
-| `llm_diary_draft_set` | LLM ツール | その日の下書きを丸ごと置き換える。書き込める時間帯の外や、テンプレートの固定文が壊れているときは保存しない |
-| `llm_diary_draft_faircopy_get` | LLM ツール（タスク専用） | 下書きの残った穴を `-` にした清書を返す（`<<moodscore>>` は残す）。保存はしない。`supported_client_type: task` で、通常会話には出ない |
+| `llm_diary_draft_get` | LLM ツール | 指定した日付の下書きを返す。`date`（`YYYY-MM-DD`）は任意で、省略するといまの日記日。無ければテンプレートから作り、`<<date>>` を曜日付きの日付（例: `2026-09-28 (月)`）で埋める |
+| `llm_diary_draft_set` | LLM ツール | いまの日記日の下書きを丸ごと置き換える。日付は引数で受け取らず `day_rollover` から決め、書いた日付を `date` で返す。テンプレートの固定文が壊れているとき（切り替わり前に取った下書きで日付の行が合わないときを含む）は保存しない |
+| `llm_diary_draft_faircopy_get` | LLM ツール（タスク専用） | 指定した日付（省略するといまの日記日）の下書きの残った穴を `-` にした清書を返す（`<<moodscore>>` は残す）。保存はしない。`supported_client_type: task` で、通常会話には出ない |
 | `task_hearing_diary` | タスク（`type: task_diary_llm`） | 毎日 22:00。その日の下書きを見て、まだ埋まっていない項目を中心に尋ねる |
 | `task_write_diary` | タスク（`type: task_diary_faircopy`） | 毎日 03:30。LLM を通さずに前日分の清書を notes へ書く |
 
@@ -113,7 +114,7 @@ moodscore: <<moodscore>>
 - notes に書けるのは、ロード済みの拡張が宣言したディレクトリの下だけです。`diary` を
   `LILLA_EXTENSIONS` から外すと、notes の書ける場所から `diary/` も消えます。
 - 時刻はダッシュボードの 設定画面の `tasks.task_write_diary`、送り先は
-  `${CONFIG_ROOT}/tools/task_write_diary.yaml`（`type: task_diary_faircopy` と `target`）で変えます。
+  `${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml`（`target` だけを書く）で変えます。
 
 ### ほかの書き出し先を使うとき
 
@@ -123,7 +124,7 @@ moodscore: <<moodscore>>
 起動時にエラーになります。
 
 ```yaml
-# ${CONFIG_ROOT}/tools/task_write_diary.yaml（同梱の清書タスクを丸ごと置き換える）
+# ${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml（同梱の清書タスクの type を差し替える）
 type: task_scheduled_llm
 schedule: "30 3 * * *"
 llm_provider: REPLACE_ME
@@ -147,14 +148,14 @@ available_tools:
 | `target` | `dm:{DISCORD_MY_USER_ID}` |
 | `available_tools` | `["$main"]` |
 
-返事は通常の会話として届き、`llm_diary_draft_set` で下書きへ反映されます。時刻の変更と定期実行の
-停止は、ダッシュボードの 設定画面の `tasks.task_hearing_diary` でも行えます
+返事は通常の会話として届き、`llm_diary_draft_set` で下書きへ反映されます。時刻の変更・定期実行の
+停止・プロンプトの追加や置き換えは、ダッシュボードの 設定画面の `tasks.task_hearing_diary` でも行えます
 （[拡張のタスクの上書き](extension-task-override.md)）。
 
 ## 会話向けのプロンプト
 
 `diary` 拡張は会話向けの説明（いつ下書きを読み書きするか・穴の扱い・`moodscore` を推測しない・
-date の選び方）を `default_prompt()` に ja / en で持ちます（[拡張のデフォルトプロンプトと上書き](extension-prompt.md)）。
+日記日が `day_rollover` で切り替わること）を `default_prompt()` に ja / en で持ちます（[拡張のデフォルトプロンプトと上書き](extension-prompt.md)）。
 
 - 清書の保存先がオンのときは、清書の置き場所（notes の `diary/` + `faircopy_path`）と、過去の日記は
   日付からパスを組み立てて `llm_notes_read` で読むこと、まだ清書されていない日は下書きを見ることも

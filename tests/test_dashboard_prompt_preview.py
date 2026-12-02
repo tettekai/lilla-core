@@ -8,7 +8,6 @@ from __future__ import annotations
 import importlib
 import sys
 from datetime import datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
@@ -133,7 +132,7 @@ class TestSkillPreview:
 
         assert res.status == 400
         assert match in (await res.json())["error"]
-        assert dashboard_server._check_skill_prompt(text) is not None
+        assert await dashboard_server._check_skill_prompt(text) is not None
 
 
 class TestExtensionPreview:

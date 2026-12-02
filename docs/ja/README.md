@@ -29,7 +29,8 @@ lilla-core の利用者向けドキュメントの目次です。日本語版が
 - [LLM のトークン使用量の記録](llm-usage.md) — `llm.usage_log` と、ダッシュボードの Usage 画面
 - [観測用ダッシュボード](dashboard.md) — 公開面への注意を含む
 - [スキル](skills.md) — `!skill` と、ダッシュボードの Skills 画面
-- [プロンプトのテンプレート（Jinja2）](prompt-template.md) — `{{ current_hour }}` と、展開するプロンプトの範囲
+- [プロンプトの読み込み元（source spec）](prompt-sources.md) — `file:` / `dir:`、`${config_root}`、notes の `$notes`
+- [プロンプトのテンプレート（Jinja2）](prompt-template.md) — `{{ current_hour }}`・ノートを読む `notes()` と、展開するプロンプトの範囲
 - [共有 HTTP サーバー](http-server.md) — `http:`、Bearer トークン、拡張からのルート追加
 - [ツール契約](tools.md) — LLM ツール・task ツール・組み込みツール
 - [判定ヘルパー（Jev）](jev.md) — 任意の `lilla_core.tool_support.jev`
@@ -37,6 +38,7 @@ lilla-core の利用者向けドキュメントの目次です。日本語版が
 - [ローカルのファイル読み書き（公式拡張パック）](files.md) — `lilla_core.extensions.files`
 - [日記（公式拡張パック）](diary.md) — `lilla_core.extensions.diary`
 - [ノート置き場（標準機能）](notes.md) — 常に有効な `notes`（`lilla_core.extensions.notes`）
+- [メモリ（標準機能）](memory.md) — 常に有効な `memory`（`lilla_core.extensions.memory`）。remember と夜間の整理、`memory/core.md`
 
 ## 拡張
 

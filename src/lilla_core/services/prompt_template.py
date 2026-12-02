@@ -10,9 +10,14 @@
 - 展開には `SandboxedEnvironment` を使う。本文はダッシュボードから書き換えられるものも
   あるため、テンプレートから Python の属性・モジュールへ手が届かないようにする
 - どのプロンプトにも共通の変数 `current_hour`（`ui.timezone` の現在日時を
-  `YYYY-MM-DD HH:xx` にした文字列。プロンプトのキャッシュが効くよう時までにする）を渡す
+  `YYYY-MM-DD HH:xx` にした文字列。プロンプトのキャッシュが効くよう時までにする）と、
+  保存先 `notes` のファイルを読む関数 `notes(path)`（無いファイルは空文字）を渡す。
+  notes の読み取りが非同期のため環境は async モードで、展開の関数はどれも async
 - 拡張のプロンプトにだけ `settings`（その拡張の画面管理の設定を呼ぶたびに読み直した
   もの。秘匿値（`SecretStr` / `SecretBytes`）は除く）も渡す
+- どのプロンプトでも使えるフィルタ `strip_tag(name)`（値の中から `<name …>` / `</name>` の形の
+  タグを取り除き、取り除いたら WARNING を出す）を登録する。読み込んだ本文をタグで囲んで渡すときに、
+  本文がタグを閉じて外へ出られないようにするため
 - 未定義の名前は `StrictUndefined` で失敗にする（黙って空文字にしない）
 - 記法を含まない本文が展開後も変わらないよう、末尾の改行を残す
 - 会話を止めないため、呼び出し元は失敗したら元の本文を使う（`render_or_raw()`）
@@ -20,8 +25,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import types
 import typing
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -38,7 +45,51 @@ _ENV = SandboxedEnvironment(
     autoescape=False,
     undefined=StrictUndefined,
     keep_trailing_newline=True,
+    enable_async=True,
 )
+
+#: `strip_tag` に渡せるタグ名（英字で始まり、英数字・`_`・`-`）。
+_TAG_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
+
+def strip_tag(value: Any, name: Any) -> str:
+    """テンプレートのフィルタ `strip_tag(name)` の本体。値の中から `name` のタグを取り除く。
+
+    開きタグ・閉じタグ（`<name>` / `<name 属性>` / `</name>` / `< / NAME >` など。大文字小文字と
+    `<` の後ろ・`/` の前後の空白は区別しない）を空文字に置き換える。同じ行に `>` が無い途中までの
+    形（`</name` だけ）は、タグ名までを取り除く（後ろの本文は消さない）。取り除いた結果に新しい
+    タグができる入れ子の形（`</na</name>me>` など）も残さないよう、無くなるまで繰り返す。
+    `name` の後ろに英数字・`_`・`-` が続くもの（`<name_extra>` など）は別のタグとして残す。
+    タグではない単語としての `name` は書き換えない。取り除いたときは件数を WARNING ログに出す。
+
+    Args:
+        value: 対象の文字列（文字列でなければ `str()` にする）。
+        name: 取り除くタグの名前。
+
+    Returns:
+        タグを取り除いた文字列。
+
+    Raises:
+        ValueError: `name` がタグ名の形でないとき。
+    """
+    if not isinstance(name, str) or not _TAG_NAME_RE.fullmatch(name):
+        raise ValueError("strip_tag() takes a tag name of letters, digits, '_' and '-'")
+    pattern = re.compile(
+        r"<\s*/?\s*" + re.escape(name) + r"(?![A-Za-z0-9_-])(?:[^<>\n]*>)?", re.IGNORECASE
+    )
+    text = str(value)
+    count = 0
+    while True:
+        text, removed = pattern.subn("", text)
+        if not removed:
+            break
+        count += removed
+    if count:
+        logger.warning("Removed %d '%s' tag(s) from text in a prompt template", count, name)
+    return text
+
+
+_ENV.filters["strip_tag"] = strip_tag
 
 _SECRET_TYPES = (SecretStr, SecretBytes)
 
@@ -46,7 +97,10 @@ _SECRET_TYPES = (SecretStr, SecretBytes)
 _REMOVED = object()
 
 #: どのプロンプトにも渡す共通の変数の名前（呼び出し元の変数と重ねてはならない）。
-COMMON_VARIABLE_NAMES = frozenset({"current_hour"})
+COMMON_VARIABLE_NAMES = frozenset({"current_hour", "notes"})
+
+#: `notes(path)` が返す本文の最大文字数（超えた分は切り詰めて WARNING を出す）。
+MAX_NOTE_CHARS = 100_000
 
 #: `current_hour` の書式。分は伏せる（システムプロンプトの時刻と同じく時まで）。
 _CURRENT_HOUR_FORMAT = "%Y-%m-%d %H:xx"
@@ -136,6 +190,53 @@ def current_hour(now: datetime | None = None) -> str:
     return now.strftime(_CURRENT_HOUR_FORMAT)
 
 
+async def read_note(path: Any) -> str:
+    """テンプレートの関数 `notes(path)` の本体。保存先 `notes` のファイルの本文を返す。
+
+    ファイルが無いときは空文字を返す（まだ作られていないノートを書いておけるように）。
+    ディレクトリを指したときも空文字を返すが、指定の誤りに気づけるよう WARNING を出す。
+    `MAX_NOTE_CHARS` を超える本文は切り詰めて WARNING を出す。
+
+    Raises:
+        TypeError: `path` が文字列でないとき。
+        RuntimeError: 保存先 `notes` が登録されていないとき。
+        FileStorageError: パスの規則違反・読み取りの失敗など（無いファイル・ディレクトリを除く）。
+    """
+    from lilla_core.core.extension import get_file_storage
+    from lilla_core.core.file_storage import FileStorageNotFoundError
+
+    if not isinstance(path, str):
+        raise TypeError("notes() takes a note path string")
+    storage = get_file_storage("notes")
+    if storage is None:
+        raise RuntimeError("file storage 'notes' is not registered")
+    try:
+        text = await storage.read(path)
+    except FileStorageNotFoundError:
+        if await _is_directory(storage, path):
+            logger.warning(
+                "Note path %s is a directory, not a file; notes() returns an empty string",
+                path,
+            )
+        return ""
+    if len(text) > MAX_NOTE_CHARS:
+        logger.warning(
+            "Note %s is longer than %d characters; truncating it in the prompt",
+            path, MAX_NOTE_CHARS,
+        )
+        return text[:MAX_NOTE_CHARS]
+    return text
+
+
+async def _is_directory(storage: Any, path: str) -> bool:
+    """`path` が保存先にあるディレクトリかを返す（一覧が取れれば真。失敗は偽として扱う）。"""
+    try:
+        await storage.list(path)
+    except Exception:
+        return False
+    return True
+
+
 def check_syntax(text: str) -> None:
     """テンプレートの構文だけを確かめる。
 
@@ -148,15 +249,16 @@ def check_syntax(text: str) -> None:
         raise PromptTemplateError(f"Template syntax error (line {e.lineno}): {e.message}") from e
 
 
-def render_template(
+async def render_template(
     text: str,
     variables: dict[str, Any] | None = None,
     *,
     now: datetime | None = None,
+    notes_reader: Callable[[Any], Awaitable[str]] | None = None,
 ) -> str:
     """テンプレートを、共通の変数と呼び出し元の変数で展開する（全プロンプト共通の処理）。
 
-    共通の変数（`current_hour`）はここで作る。呼び出し元ごとに違う変数（拡張の
+    共通の変数（`current_hour` と関数 `notes`）はここで作る。呼び出し元ごとに違う変数（拡張の
     `settings` など）は `variables` で渡す。値は展開済みの値としてそのまま出力し、
     値の中の波括弧はもう一度展開しない。
 
@@ -164,6 +266,8 @@ def render_template(
         text: テンプレートの本文。
         variables: 呼び出し元の変数（共通の変数と同じ名前は使えない）。
         now: `current_hour` の基準の日時。省略時は今。
+        notes_reader: 関数 `notes(path)` の本体の差し替え。省略時は保存先 `notes` を読む
+            `read_note()`（プレビューで実データを読まないときに使う）。
 
     Returns:
         展開した本文。
@@ -178,14 +282,14 @@ def render_template(
     if reserved:
         raise ValueError(f"Template variables overlap common variables: {sorted(reserved)}")
     check_syntax(text)
-    common = {"current_hour": current_hour(now)}
+    common = {"current_hour": current_hour(now), "notes": notes_reader or read_note}
     try:
-        return _ENV.from_string(text).render(**common, **variables)
+        return await _ENV.from_string(text).render_async(**common, **variables)
     except Exception as e:
         raise PromptTemplateError(f"Failed to render template: {type(e).__name__}: {e}") from e
 
 
-def render_or_raw(
+async def render_or_raw(
     text: str,
     label: str,
     variables: dict[str, Any] | None = None,
@@ -208,7 +312,7 @@ def render_or_raw(
     if not text:
         return text
     try:
-        return render_template(text, variables, now=now)
+        return await render_template(text, variables, now=now)
     except PromptTemplateError as e:
         logger.warning(
             "Failed to render prompt template %s; using the template as is: %s", label, e,
@@ -216,7 +320,7 @@ def render_or_raw(
         return text
 
 
-def render_prompt(text: str, settings: dict[str, Any]) -> str:
+async def render_prompt(text: str, settings: dict[str, Any]) -> str:
     """拡張のプロンプトを、共通の変数と `settings` で展開する。
 
     `settings` は `_SettingsView` に包んで渡すため、項目名が dict のメソッド名
@@ -233,7 +337,7 @@ def render_prompt(text: str, settings: dict[str, Any]) -> str:
         PromptTemplateError: 構文エラー・未定義の名前・サンドボックスの拒否など、
             展開のどこかで失敗したとき。
     """
-    return render_template(text, {"settings": _SettingsView(settings)})
+    return await render_template(text, {"settings": _SettingsView(settings)})
 
 
 def _mentions_secret(annotation: Any) -> bool:
@@ -333,7 +437,7 @@ def find_comments(text: str) -> list[TemplateComment]:
     return comments
 
 
-def preview_skill_prompt(text: str) -> TemplatePreview:
+async def preview_skill_prompt(text: str) -> TemplatePreview:
     """スキルの本文を、実行時と同じ変数（`current_hour`）で試しに展開する。
 
     保存時の検査（ダッシュボードの Skills API）もこの関数を使い、プレビューと結果をそろえる。
@@ -341,7 +445,7 @@ def preview_skill_prompt(text: str) -> TemplatePreview:
     Raises:
         PromptTemplateError: 構文エラー・未定義の名前・サンドボックスの拒否など。
     """
-    rendered = render_template(text)
+    rendered = await render_template(text)
     return TemplatePreview(rendered=rendered, comments=find_comments(text))
 
 
@@ -367,7 +471,7 @@ async def preview_extension_prompt(name: str, text: str) -> TemplatePreview:
             "settings could not be loaded: %s", name, e,
         )
         return TemplatePreview(rendered=None, comments=comments, settings_unavailable=True)
-    return TemplatePreview(rendered=render_prompt(text, settings), comments=comments)
+    return TemplatePreview(rendered=await render_prompt(text, settings), comments=comments)
 
 
 async def validate_extension_prompt(name: str, text: str) -> None:
@@ -410,7 +514,7 @@ async def render_extension_prompt_parts(name: str, texts: list[str]) -> list[str
     results: list[str] = []
     for text in texts:
         try:
-            results.append(render_prompt(text, settings))
+            results.append(await render_prompt(text, settings))
         except PromptTemplateError as e:
             logger.warning(
                 "Failed to render prompt template of extension '%s'; "
@@ -434,3 +538,51 @@ async def render_extension_prompt(name: str, text: str) -> str:
         展開した本文。失敗したときは `text`。
     """
     return (await render_extension_prompt_parts(name, [text]))[0]
+
+
+def dummy_task_variables(names: list[str]) -> dict[str, str]:
+    """タスクのプロンプトの試し展開に使う、変数名ごとのダミー値（`[名前]`）を返す。"""
+    return {name: f"[{name}]" for name in names}
+
+
+async def _dummy_note(path: Any) -> str:
+    """試し展開用の `notes(path)`。保存先を読まず、パスを示す目印だけを返す。
+
+    Raises:
+        TypeError: `path` が文字列でないとき（実行時の `notes()` と同じ）。
+    """
+    if not isinstance(path, str):
+        raise TypeError("notes() takes a note path string")
+    return f"[notes: {path}]"
+
+
+async def preview_task_prompt(text: str, variable_names: list[str]) -> TemplatePreview:
+    """定期タスクのプロンプトを、宣言した変数名のダミー値で試しに展開する。
+
+    実データ（remember や notes）は読まない。`notes(path)` もパスを示す目印を返すだけ。
+    保存時の検査（`validate_task_prompt()`）も同じ処理を使う。
+
+    Args:
+        text: 入力本文。
+        variable_names: そのタスクがプロンプトへ渡す変数名（`prompt_variable_names()`）。
+
+    Raises:
+        PromptTemplateError: 構文エラー・未定義の名前・サンドボックスの拒否など。
+    """
+    check_syntax(text)
+    comments = find_comments(text)
+    rendered = await render_template(
+        text, dummy_task_variables(variable_names), notes_reader=_dummy_note
+    )
+    return TemplatePreview(rendered=rendered, comments=comments)
+
+
+async def validate_task_prompt(text: str, variable_names: list[str]) -> None:
+    """保存しようとしている定期タスクのプロンプトを試しに展開して確かめる。
+
+    中身は `preview_task_prompt()` と同じ（プレビューと保存時の検査をそろえるため）。
+
+    Raises:
+        PromptTemplateError: 構文エラーか、展開できないとき。
+    """
+    await preview_task_prompt(text, variable_names)

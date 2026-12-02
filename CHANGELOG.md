@@ -7,6 +7,45 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
+### Added
+
+- `type: resolver` 経由の会話で、選んだ具体プロバイダーへの送信が失敗したら（同じプロバイダーへの再試行を使い切ったあと。HTTP `404` / `408` / `429` / `5xx`・接続エラー・タイムアウト）、`resolve` をもう一度呼んで選び直し、別の具体プロバイダー名が返れば同じリクエストをそちらへ送り直すようにした（#393）。`LlmResolveContext` に `failure`（失敗の情報）・`reselection`（何回目の選び直しか）・`unavailable_providers`（記憶中の失敗したプロバイダー）を足した。`None`・失敗したものと同じ名前などのときは `fallback` に落とさず元のエラーで失敗させる。回数の上限は resolver エントリの `max_reselections`（既定 2。0 で選び直さない）。`chat_to_llm` の直接の呼び出し・`llm_expert`・`final_reply_provider` の書き直しは対象外。説明は `docs/ja/llm-resolver.md`
+- 送信が上の失敗で終わった具体プロバイダーを、`Retry-After`（`retry_max_wait_seconds` を超えて再試行しなかった回も含む）か具体プロバイダーの `cooldown_seconds`（既定 300 秒。0 で記憶しない）の秒数だけプロセスのメモリに記憶し、resolver スクリプトの `ctx.unavailable_providers` に載せるようにした（#393）。コアは記憶するだけで送信は止めない。`LLMError` に `provider_name` / `error_kind` / `status` / `retry_after` を足した。同梱の resolver テンプレートに、代わりのプロバイダーへ回す `FAILOVER_PROVIDERS` の例を足した
+- notes の `llm_notes_read` が、読んだノートの FrontMatter に `lilla-cache-expiration-minutes`（正の整数・分）があれば、その分数のあいだ結果をツールのキャッシュ（`tool_cache`）に残し、会話のコンテキストへ入れるようにした（#385）。同梱の YAML は `cache.mode: auto` で、キーはノートのパス、内容は FrontMatter を除いた本文の全文。値が不正なら WARNING を出してキャッシュしない（読み取り結果は変わらない）。書き込み・削除・復元・Git の push で変わったノートのキャッシュはすぐ消す（失敗は WARNING ログだけ）。`ToolCacheRepository` に 1 件を消す `delete(tool_name, args_key)` を足した。説明は `docs/ja/notes.md`
+- 拡張が同梱した LLM の定期タスク（`task_scheduled_llm` とその派生クラス。`memory` の夜間タスク・`diary` の聞き取りなど）のプロンプトを、ダッシュボードの設定画面から上書きできるようにした（#383）。`extension_overrides` の `tasks.<ツール名>.prompt` に `{"mode": "append" | "replace", "text"}` で保存し、拡張のプロンプトと同じ規則でデフォルト（同梱のプロンプト）と合成する。置き換えモードの空の本文は保存できない。上書きファイル（`${CONFIG_ROOT}/extensions/<拡張名>/tools/`）に `prompt` を書いたタスクではファイルが優先し、画面に ⚠️ を出す。プロンプトだけの保存はスケジューラへ反映せず、次の実行（`!runtask` を含む）から使われる。保存値が不正・読み込みに失敗したときは WARNING を出してデフォルトを使う。プレビュー API（`POST /api/admin/prompt-preview`）に `target.type: task` を足し、タスクの変数と `notes()` をダミー値で展開する（実際のデータは読まない）。派生クラスは `prompt_variable_names()` でプロンプトの変数名を申告する。説明は `docs/ja/extension-task-override.md`
+
+- プロンプトの source spec（`prompt.system` / `prompt.conversation` / `prompt.discord`・LLM プロバイダーの `prompt`・`task_scheduled_llm` / `llm_expert` の `prompt` など）で、パスの先頭に `$notes` を書くとノート置き場から読めるようにした（#373）。`file:$notes/memory/core.md` / `dir:$notes/memory/personal` のように書き、ディスクの指定と混在できる。組み立てのたびに最新を読み、無いノートは空、notes のパス規則に合わない指定（`..`・空の要素など）はエラーになる。説明は `docs/ja/prompt-sources.md`
+- `client_prompt_providers()` のプロバイダに非同期関数も使えるようにした（#373。非破壊のため `EXTENSION_API_VERSION` は変えていない）
+- Jinja2 で展開するどのプロンプトでも、関数 `notes("パス")` でノート置き場 `notes` のファイルの本文を読めるようにした（#378）。拡張のプロンプト・スキルなど source spec を書けない場所でも使える。無いファイルは空文字（ディレクトリのパスも空文字で、WARNING ログを出す）、パスの規則違反（`..`・先頭の `/` など。notes の外は読めない）・読み取りの失敗は展開の失敗（WARNING を出して展開前の本文を使う）、100,000 文字を超える本文は切り詰める。`notes` は共通の名前になり、呼び出し元の変数には使えない。説明は `docs/ja/prompt-template.md`
+- Jinja2 で展開するどのプロンプトでも、フィルタ `strip_tag("タグ名")` で値の中から `<タグ名>` / `</タグ名>` の形のタグを取り除けるようにした（#374）。読み込んだ本文をタグで囲むときに、本文が囲みの外へ出られないようにするためのもの。大文字小文字と空白は区別せず、取り除いたら WARNING ログを出す。説明は `docs/ja/prompt-template.md`
+- メモリの `memory` 拡張（`lilla_core.extensions.memory`）を標準機能として足した（#374）。notes と同じく `LILLA_EXTENSIONS` によらず常に読み込まれ、並べていたら WARNING を出して読み飛ばす。ダッシュボードの表示名は「メモリ」（#396 で「長期記憶」から改めた。会話向け・夜間タスクのプロンプトとツールの説明の呼び名も同じ。拡張名・ツール名・パス・設定キーは変えていない）。説明は `docs/ja/memory.md`
+  - 日中は LLM ツール `llm_remember_append` / `llm_remember_get` で、覚えておきたいことを MongoDB の `remember`（`_id` が日付・`entries` に追記）へその日の分として記録する。通常会話で使うには `tools.sets.main` に並べる
+  - 夜間タスク `task_memory_review`（毎日 04:30。直前に締まった日の remember を notes の `memory/core.md` と `memory/personal/` へ振り分ける）と `task_memory_compaction`（毎週月曜 03:30。`core.md` から外すものを `memory/journal/YYYYMM.md` へ移す）を同梱した。対象日などはコードで決めてプロンプトの変数で渡し、remember の中身はタグで囲んだデータとして渡す
+  - 会話向けのプロンプトに、使い方と `memory/core.md` の本文（`notes()` で会話のたびに読む）を入れる。ダッシュボードの設定 `use_in_conversation`（既定はオン）で切れる。ほかの設定は `day_rollover`（既定 `04:00`）と `notify_core_changes`（既定はオン）
+  - notes のトップレベルディレクトリ `memory` を宣言する
+- `Extension.notes_watched_paths()` を足した（#374）。ノート置き場 `notes` で、変わったら差分を知らせてほしいファイルのパスを返すと、どの書き込みの経路（LLM ツール・ダッシュボード・`/notes.git` への push・削除・復元）でも、エラー通知チャンネルへ差分の `.patch` を添えて知らせる（非破壊のため `EXTENSION_API_VERSION` は変えていない）
+- `ScheduledLlmTask` に、派生クラスがプロンプトの展開に変数を足す `_template_variables(context)` を足した（#374）。`None` を返すとその回は LLM を呼ばない
+- `ConversationRepository.list_for_client()` と `list_reacted()` に `before_id` を足し、指定したメッセージより `(time, _id)` の組で古いものを、基準の直前から `limit` 件・古い順で取れるようにした（#397）。返した先頭の `_id` を次の `before_id` に渡すと、さらに古い続きを重複も取りこぼしもなく取れる。`after_id` との同時指定・不正な形式は `ValueError`。説明は `docs/ja/reactions.md`
+
+### Changed
+
+- メモリの `memory` 拡張が `memory/core.md` を `notes_watched_paths()` で申告しないようにし、夜間の整理などで `core.md` が変わるたびにエラー通知チャンネルへ出ていた変更通知（WARNING）をやめた（#391）。ダッシュボードの設定 `notify_core_changes` も外した（互換のための読み替えは無い）。すでにメモリの設定をダッシュボードで保存していると、保存値に残った `notify_core_changes` が未知の項目として扱われ設定を読めなくなる（会話向けのプロンプト・夜間タスクに影響する）ため、更新後に設定画面で「メモリ」の設定を一度保存し直す。notes の大量削除の警告と `Extension.notes_watched_paths()` の仕組みはそのまま
+- **BREAKING**: 書き込みの LLM ツール `llm_remember_append`（`memory`）と `llm_diary_draft_set`（`diary`）から `date` 引数をなくし、書き込む日をツールが各拡張の `day_rollover` から決めるようにした（#392）。戻り値の `data.date` に実際に書いた日付を返す。読み取りの `llm_remember_get` / `llm_diary_draft_get` / `llm_diary_draft_faircopy_get` の `date` は任意になり、省略するといまの日付（日記日）を読む（指定すればいまどおりその日。不正な形式は失敗）。`memory` / `diary` の会話向け既定プロンプトと聞き取りタスクの既定プロンプトから「date を必ず指定する」指示と日付の計算方法を消し、日付が `day_rollover`（`{{ settings.day_rollover }}`）で切り替わることだけを書いた。`date` を受け取って捨てる互換の処理は無いため、これらのツールの上書き YAML やプロンプトの上書きが `date` 引数を前提にしていれば手で直す。`memory.service.append_entry(content)` は `(日付, 追記したか)` を、`diary.service.set_draft(content)` は書いた日付を返すようになり、両 service に `resolve_read_date()` を足した
+- **BREAKING**: `list_for_client()` / `list_reacted()` で `after_id` の基準のメッセージが無いとき、`since` があっても `since` だけの絞り込みに落とさず、常に `ConversationNotFoundError` を送出するようにした（#397）。`before_id` も同じ
+- **BREAKING**: 拡張が同梱したツール YAML（`tool_config_roots()`）の上書きを、`${CONFIG_ROOT}/extensions/<拡張名>/tools/` に置く差分の YAML に変えた（#382）。同梱分へトップレベルのキー単位で重ね（リストは丸ごと置き換え、`type` は省略できる）、止めるなら `enabled: false` を書く。`${CONFIG_ROOT}/tools` に同梱分と同じ stem の YAML を置いて丸ごと置き換える従来の方法は廃止し、起動時のエラーにした（移行の読み替えは無いので、手で移す）。同梱していない stem の上書き・ロードしていない拡張のディレクトリ・YAML の構文エラーも起動時のエラーになる。同梱タスクの `schedule` / `enabled` は、上書きファイルに書いたものがダッシュボードの `extension_overrides` の `tasks` より優先し、設定画面ではその項目に ⚠️ で知らせる（入力・保存はできるが使われない）。書いたキーをツールが受け付けるかは検査しない上級者向けの手段。説明は `docs/ja/tools.md`
+- **BREAKING**: `lilla_core.utils.resource_loader.load_text_resources` を非同期関数にした（#373）。`text = load_text_resources(spec)` は `text = await load_text_resources(spec)` に書き換える。同期版は残していない
+- **BREAKING**: `AppConfig` のプロパティ `system_prompt` / `conversation_prompt` / `discord_client_prompt` をやめ、非同期の `load_system_prompt()` / `load_conversation_prompt()` / `load_discord_client_prompt()` に置き換えた（#373）。`cfg.system_prompt` は `await cfg.load_system_prompt()` に書き換える。読む内容と「呼ぶたびに読み直す」意味は変わらない
+- **BREAKING**: `ScheduledLlmTask._build_prompt()` を非同期にした（#373）。オーバーライドしているサブクラスは `async def` にする
+- **BREAKING**: `lilla_core.services.prompt_template` の `render_template()` / `render_or_raw()` / `render_prompt()` / `preview_skill_prompt()` と、`lilla_core.services.skills.format_skill_instruction()` を非同期関数にした（#378。Jinja2 を async モードで動かすため）。呼び出しは `await` を付けて書き換える。同期版は残していない
+- **BREAKING**: メモリの `memory` が常に読み込まれるようになったため、ホストが同じ stem・同じ名前のツール（`llm_remember_append` / `llm_remember_get` など）を自前で持っていると、ツールファイルの重複で起動時に落ちる（#374）。ホスト側の実装を外し、使い続ける記憶は手で notes の `memory/` へコピーする（自動の移行はしない。`remember` コレクションの形は同じなのでそのまま使える）。ホストの `prompt.system` に `file:$notes/memory/core.md` を書いていたら外す（同じ本文が 2 回入る）
+- notes の LLM ツール（`llm_notes_list` / `llm_notes_read` / `llm_notes_write` / `llm_notes_search`）の YAML を notes に同梱した（#375）。ホストが `${CONFIG_ROOT}/tools` に YAML を置かなくてもロードされ、タスクの `available_tools` と `POST /api/tools/call` から呼べる。通常会話で使うには引き続き `tools.sets.main` に並べる。ホストの同じ stem の YAML は同梱分を置き換え、`enabled: false` で個別に止められる（いま置いている YAML はそのまま使える）
+
+### Fixed
+
+- `/notes.git` への push にファイルの追加が含まれると、差分の読み取りが失敗して大量削除の通知が出なかったのを直した（#374）
+
 ## [0.9.0] - 2026-11-20
 
 ### Added
@@ -27,6 +66,7 @@
 
 ### Changed
 
+- 開発・既定の実行環境を Python 3.14 にした（#361）。サポートする最低版は 3.12 のまま（`requires-python = ">=3.12"`）。classifier に 3.14 を足し、CI は普段（develop / main への push）は 3.14 だけ、main 向けの PR では 3.12 と 3.14 の両方でテストする
 - **BREAKING**: ダッシュボードのナビを整理した（#363）。
   - 組み込みの画面のラベルを日本語にした（ホーム / 会話 / メモ / スキル / 使用量、右上のメニューはログ / 設定 / ログアウト）
   - 管理画面 Extensions（`#/admin/extensions`）を **設定**（`#/settings`）に置き換えた。左のメニューで「全般」・標準機能（今は ノート、`#/settings/notes`）・「拡張機能」（`#/settings/extensions`。設定する項目の無いものも含むすべての拡張の一覧。公式拡張パックには「公式」の印）を切り替え、各拡張の設定は `#/settings/extensions/{name}` で開く
