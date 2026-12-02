@@ -26,8 +26,10 @@ llm:
 ```
 
 Deciding to switch to a different provider (health checks or fallback) is not done here.
-That is the job of a resolver script (see
-[Choosing the LLM provider per turn](llm-resolver.md)).
+That is the job of a resolver script. When the call still fails after the retries are used up,
+a conversation that goes through a resolver can have the resolver choose again, and the failed
+provider is remembered for a while
+([Reselection after a failure / remembering failed providers](llm-resolver.md#reselection-after-a-failure)).
 
 ## Keys
 
@@ -68,6 +70,9 @@ If the response has a `Retry-After` header, that number of seconds is waited ins
 computed wait (both the seconds form and the HTTP-date form are read; an unreadable value falls
 back to the computed wait). If it exceeds `retry_max_wait_seconds`, the call fails at that
 attempt without waiting.
+Even then, the `Retry-After` seconds are used as how long the failed provider is remembered
+(taking precedence over `cooldown_seconds`;
+[Remembering failed providers](llm-resolver.md#remembering-failed-providers)).
 
 Retries make a failing call slower by at most roughly
 "`retry_max_wait_seconds` × `max_retries`" plus the time each attempt takes.
@@ -80,6 +85,8 @@ Retries make a failing call slower by at most roughly
   An HTTP error on the last attempt is logged at ERROR as before. When it gives up after retrying,
   or when an attempt that still has retries left gets an HTTP error that is not retried (such as `401`), an ERROR log with the
   provider name and attempt count is emitted.
-- If the call finally fails, `LLMError` is raised as before.
+- If the call finally fails, `LLMError` is raised as before. `LLMError` carries the name of the
+  provider that failed (`provider_name`), the kind of failure (`error_kind`), the HTTP status
+  (`status`) and the `Retry-After` seconds (`retry_after`).
 - [Token usage records](llm-usage.md) cover only the one successful attempt, and the duration is
   that attempt's. Failed attempts are not recorded.

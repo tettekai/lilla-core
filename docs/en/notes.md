@@ -187,12 +187,33 @@ Only text (UTF-8 strings) is handled. Binaries and attachments are not.
 
 ## LLM tools
 
-Only tools whose YAML you place in `${CONFIG_ROOT}/tools` are enabled (none are bundled). To use
-them in normal conversation, also list them in `tools.sets.main`.
+The YAML for the four tools is bundled with notes, so they are loaded even if the host places
+nothing. Loaded tools can be called from a task's `available_tools` and from the shared HTTP
+server's `POST /api/tools/call`.
+
+However, **bundling alone does not make them visible to the LLM in normal conversation**. Only the
+tools listed in `tools.sets.main` are passed to the LLM in normal conversation, so to use them in
+conversation, list them there as before.
 
 ```yaml
-# ${CONFIG_ROOT}/tools/llm_notes_read.yaml
-type: llm_notes_read
+# lilla.yaml
+tools:
+  sets:
+    main:
+      - llm_notes_list
+      - llm_notes_read
+      - llm_notes_write
+      - llm_notes_search
+```
+
+To change one, place a YAML with the same stem in `${CONFIG_ROOT}/extensions/notes/tools/` and write
+only the keys you want to change (for example, to change the description; see
+[Tool contracts](tools.md#overriding-bundled-tools-advanced)). Writing `enabled: false` stops only
+that tool from loading (for example, stop `llm_notes_write` if you want read-only access).
+
+```yaml
+# ${CONFIG_ROOT}/extensions/notes/tools/llm_notes_write.yaml
+enabled: false
 ```
 
 | Tool YAML | Function name | Description |
@@ -217,6 +238,49 @@ Failures return their reason (bad path, missing, already exists, too large) as a
 For unexpected errors such as the repository not opening, the exception string is not returned
 to the LLM; a generic message is returned and the details go to the error notification channel.
 
+### Keeping read notes in the conversation (cache)
+
+If you write `lilla-cache-expiration-minutes` (a positive integer, in minutes) in the FrontMatter at
+the top of a note, the result of reading that note with `llm_notes_read` stays in the conversation
+context for that many minutes (the tool cache `tool_cache`; the bundled YAML has `cache.mode: auto`).
+While the same topic continues, the note does not need to be read again, and the number of tool
+calls goes down.
+
+```markdown
+---
+lilla-cache-expiration-minutes: 60
+---
+
+Body starts here
+```
+
+- What is cached is the full body without the FrontMatter (before truncation by `offset` /
+  `limit` / `max_read_chars`). The key is the note's path, and it enters the conversation under the
+  heading `### llm_notes_read(path)`
+- Notes without FrontMatter or without this key are not cached. If the value is not a positive
+  integer (0 or less, a string, a decimal, etc.) or the FrontMatter cannot be read, a WARNING is
+  logged and nothing is cached. In either case the read result itself is unchanged
+- When a note is rewritten (a write by the LLM or the dashboard, deletion, restoring the previous
+  version, or a Git push), that note's cache is removed immediately. The next `llm_notes_read`
+  caches the new content again. Caches of unchanged notes remain
+  (only when the same note is written during a read can the content from before the read
+  occasionally remain until it expires, because reading and saving the cache are not mutually
+  exclusive with writes)
+- If the cache cannot be removed (for example, MongoDB is unreachable), only a WARNING is logged
+  and the write still succeeds. In that case the old content remains until it expires
+
+## Loading into prompts
+
+Writing `file:$notes/...` / `dir:$notes/...` in a source spec such as `prompt.system` puts notes
+into the system prompt. The latest content is read each time the prompt is built, so writes take
+effect from the next conversation. For the syntax and how missing files and invalid paths are
+handled, see [Prompt sources](prompt-sources.md#reading-from-notes).
+
+Inside a prompt body (a Jinja2 template) you can also read notes with the function `notes()`, as in
+`{{ notes("memory/core.md") }}`. This also works in places where you cannot write a source spec,
+such as an extension's prompt or a skill
+([Prompt templates](prompt-template.md#reading-notes-notes)).
+
 ## The previous version
 
 The "previous version" is the content one commit before the commit that last changed the file
@@ -237,6 +301,27 @@ The notification contains the path, the numbers of added and removed lines and t
 and attaches the diff (unified diff) as a `.patch` file (an overly long diff is truncated). The
 write itself is not stopped, so if the change was unintended, restore it from "Previous version"
 or retrieve it from Git using the commit hash.
+
+## Notification of changes to declared files
+
+An extension can declare, with `Extension.notes_watched_paths()` (async), the paths of files it wants
+to be told about when they change. When a declared file changes, by any route (LLM tools, the
+dashboard, a push to `/notes.git`, deletion or restore), the error notification channel is told the
+path, the numbers of added and removed lines and the commit hash, with the diff attached as a
+`.patch`. Writes that do not change the content are not notified.
+
+```python
+class MyExtension(Extension):
+    name = "my-extension"
+
+    async def notes_watched_paths(self):
+        return ["my-extension/settings.md"]
+```
+
+- Paths are notes' logical paths (directories cannot be specified). It is called on every commit,
+  so you can read settings and change the paths you return (return an empty list to turn
+  notifications off)
+- Exceptions and malformed paths are logged at WARNING and ignored; the result of the write does not change
 
 ## Git clone / fetch / push
 
@@ -307,7 +392,7 @@ There is no enable / disable setting for Git access: it is served whenever notes
 is, always). There is also no distinction between read and write permission, and any valid token
 can clone and push. The reasons are:
 
-- The same token can also call notes tools (the ones you enabled by placing a YAML) through
+- The same token can also call notes tools (the ones loaded from the bundled or the host's YAML) through
   `POST /api/tools/call`, so separating only Git changes little about what you lose if the token leaks
 - A push goes through the same safeguards as a normal write, as above
 - A setting to enable it only while in use is meaningless if you forget to turn it back off

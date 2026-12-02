@@ -27,13 +27,37 @@ loaded, no matter which root it lives in.
 
 ## Tool YAML shipped by extensions
 
-An extension can ship default YAML files through `tool_config_roots()`. The loader
-collects YAML from those directories first (in extension load order) and then from
-`${CONFIG_ROOT}/tools`; a file with the same stem in `${CONFIG_ROOT}/tools` replaces the
-bundled one wholesale (no merging), so your settings always win. Two extensions bundling
-the same stem fail at startup. To switch a bundled tool off, put a YAML with the same
-stem in `${CONFIG_ROOT}/tools` containing `enabled: false`; `enabled: false` disables any
-tool YAML, bundled or not.
+An extension can ship default YAML files through `tool_config_roots()`. Bundled YAML is
+loaded even if you do not put it in `${CONFIG_ROOT}/tools`. Two extensions bundling the
+same stem fail at startup.
+
+### Overriding bundled tools (advanced)
+
+To change values in a bundled YAML, put a YAML with the same stem in
+`${CONFIG_ROOT}/extensions/<extension name>/tools/`. Write **only the keys you want to change**
+in that file; it is layered onto the bundled one per top-level key.
+
+```yaml
+# ${CONFIG_ROOT}/extensions/notes/tools/llm_notes_write.yaml (no need to write type)
+enabled: false
+```
+
+- Each top-level key is replaced. Even when the value is a dict or a list, it is not merged
+  inside but replaced as a whole (to add one item to a list, write the whole list).
+- `type` can be omitted (if written, it replaces the bundled `type`).
+- To switch a bundled tool off, write `enabled: false`. `enabled: false` disables any tool
+  YAML, bundled or not.
+- Startup fails in these cases:
+  - `${CONFIG_ROOT}/tools` has a YAML with the same stem as a tool an extension bundles
+    (put overrides in `extensions/<extension name>/tools/`)
+  - `extensions/<extension name>/tools/` has a YAML whose stem that extension does not bundle
+  - `extensions/` has a directory named after an extension that is not loaded
+  - the YAML syntax is broken, or the top level is not a dict
+- Whether the tool accepts the keys you write (spelling or valid values) is not checked. The
+  behavior is not guaranteed when you write keys or values the tool does not accept.
+  Overriding is an advanced means, to be used once you understand what the bundled tool does.
+- Writing `schedule` / `enabled` of a bundled task in an override file takes precedence over
+  the dashboard's [extension task overrides](extension-task-override.md).
 
 ## LLM tools
 

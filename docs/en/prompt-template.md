@@ -12,15 +12,15 @@ same rules.
 
 Only prompts written by the operator are expanded.
 
-| Prompt | Variables passed |
+| Prompt | Variables passed in addition to the common variables and functions (below) |
 |--------|------------------|
-| `prompt.system` / `prompt.conversation` / `prompt.discord` | `current_hour` |
-| An LLM provider's `prompt` ([Per-provider additions](llm-provider-prompt.md)) | `current_hour` |
-| `prompt` of `llm_expert` ([Tool contracts](tools.md)) | `current_hour` |
-| `prompt` of `task_scheduled_llm` ([Scheduled runs](scheduled-llm.md)) | `current_hour` |
-| The text returned by an extension's `client_prompt_providers()` | `current_hour` |
-| A skill's body (`!skill` and `llm_load_skill`; [Skills](skills.md)) | `current_hour` |
-| An extension's prompt ([Defaults and overrides](extension-prompt.md)) | `current_hour`, `settings` |
+| `prompt.system` / `prompt.conversation` / `prompt.discord` | None |
+| An LLM provider's `prompt` ([Per-provider additions](llm-provider-prompt.md)) | None |
+| `prompt` of `llm_expert` ([Tool contracts](tools.md)) | None |
+| `prompt` of `task_scheduled_llm` ([Scheduled runs](scheduled-llm.md)) | None |
+| The text returned by an extension's `client_prompt_providers()` | None |
+| A skill's body (`!skill` and `llm_load_skill`; [Skills](skills.md)) | None |
+| An extension's prompt ([Defaults and overrides](extension-prompt.md)) | `settings` |
 
 The following are data and are not expanded (a `{{` inside them is passed through as it is).
 
@@ -28,11 +28,14 @@ The following are data and are not expanded (a `{{` inside them is passed throug
 - The additional instruction of `!skill` (user input), and skill names and descriptions (the skill list)
 - Fixed wording written in code
 
-## Common variables
+## Common variables and functions
 
-| Variable | Contents |
-|----------|----------|
+The following variables and functions can be used in every prompt.
+
+| Name | Contents |
+|------|----------|
 | `current_hour` | The current date and time in `ui.timezone` ([Timezone](timezone.md)) as `YYYY-MM-DD HH:xx` (e.g. `2026-11-14 20:xx`). No weekday is added |
+| `notes(path)` | The body of a file in the notes store `notes` ([Notes store](notes.md)) (see "Reading notes" below) |
 
 Minutes are hidden and only the hour is shown so that the system prompt changes only once an hour,
 letting the LLM side's prompt cache work (the same idea as the current time in the conversation
@@ -41,6 +44,58 @@ history). In `task_scheduled_llm`, the reference time is that task's run time.
 ```markdown
 It is now {{ current_hour }}. Let me know if there is anything to finish today.
 ```
+
+## Reading notes (`notes()`)
+
+`notes("path")` inserts the body of a file in the notes store `notes` at that point. The path is a
+notes path (a `/`-separated relative path such as `memory/core.md`). The latest content is read on
+every expansion.
+
+```markdown
+{% if notes("memory/core.md") %}
+## 覚えていること
+{{ notes("memory/core.md") }}
+{% endif %}
+```
+
+- If the file does not exist, the result is an empty string (so you can refer to notes that have
+  not been created yet). Directories in notes do not exist as files, so pointing at a directory also
+  gives an empty string (a WARNING is logged so you can notice the mistake)
+- Only files can be read; writing is not possible. A path that does not match the notes path rules
+  (`..`, a leading `/`, etc.; nothing outside notes can be pointed at) or a read failure causes the
+  expansion to fail (see "When it fails" below)
+- If the body exceeds 100,000 characters, it is truncated there and a WARNING is logged
+- `{{` and the like inside the body are not expanded again
+- Writing the same path twice in the same template reads it twice (using it for a condition and
+  the body, as in the example above, is not a problem)
+
+**Caution:** The body that is read goes into the system prompt and the like as it is. It also
+includes text written by the LLM's tool (`llm_notes_write`), nightly tasks, and pushes to
+`/notes.git`, so decide which notes to include on the premise that the text inside may be treated as
+instructions. If you want the body read as "information, not instructions", wrap it in a tag on the
+template side and say so. Also note that the body is sent to the LLM on every conversation.
+
+## Removing tags (`strip_tag`)
+
+The filter `strip_tag("tagname")` removes tags of the form `<tagname>` / `<tagname attributes>` /
+`</tagname>` from the value (replacing them with an empty string). Use it when you wrap loaded text
+in a tag, so that a tag inside the text cannot close the wrapper and escape it.
+
+```markdown
+<memo>
+{{ notes("user/memo.md") | strip_tag("memo") }}
+</memo>
+```
+
+- The tag name is case-insensitive, and whitespace after `<` and before / after `/` is ignored
+  (`</Memo >` is removed too). A partial form with no `>` on the same line (just `</memo`) has the
+  part up to the tag name removed (the text after it is not deleted)
+- Nested forms where removal creates a new tag (such as `</me</memo>mo>`) are removed repeatedly until no tag remains
+- A tag name followed by letters, digits, `_` or `-` (such as `<memo_extra>`) is treated as a
+  different tag and kept. The word `memo` without `<` is not rewritten either
+- When tags are removed, the count is logged at WARNING (so you can notice that tags had slipped into the text)
+- The tag name must start with a letter and contain only letters, digits, `_` and `-`. Anything
+  else causes the expansion to fail
 
 ## Writing rules
 

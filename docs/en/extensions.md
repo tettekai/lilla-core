@@ -28,8 +28,8 @@ extension = MyExtension()
 Load the module by listing it in `LILLA_EXTENSIONS`
 ([Install and run](getting-started.md#loading-extensions)).
 
-Only the standard notes store ([`notes`](notes.md); `name = "notes"`) is always loaded by the
-core, regardless of `LILLA_EXTENSIONS` (it is loaded before the listed extensions, so you can
+Only the standard notes store ([`notes`](notes.md); `name = "notes"`) and memory
+([`memory`](memory.md); `name = "memory"`) are always loaded by the core, regardless of `LILLA_EXTENSIONS` (it is loaded before the listed extensions, so you can
 write `requires = ("notes",)` without worrying about the order). Listing it in
 `LILLA_EXTENSIONS` does not load it twice; the core logs a warning and skips it.
 
@@ -41,12 +41,12 @@ write `requires = ("notes",)` without worrying about the order). Listing it in
 | `on_message` | Invoked at the start of `on_message`; return `True` to stop further handling |
 | `setup` | Startup work awaited before `bot.start()` (e.g. an HTTP server). Receives one `SetupContext` (`tools`, `llm_tools`, `bot`, `config`); new fields may be added without breaking existing extensions |
 | `result_deliveries` | Where `!toolresult` delivers results, per `client_type`. A delivery function receives the reply text and the `SavedConversation` (`_id`, `time`) of the already-saved history entry ([below](#result-delivery-result_deliveries)) |
-| `client_prompt_providers` | System prompt additions per `client_type`, as `{client_type: [provider, ...]}`. Additive: several extensions may target the same `client_type`; the core concatenates them in load order, separated by blank lines |
+| `client_prompt_providers` | System prompt additions per `client_type`, as `{client_type: [provider, ...]}`. Additive: several extensions may target the same `client_type`; the core concatenates them in load order, separated by blank lines. A provider may be a sync or an async function (async ones are awaited) |
 | `default_prompt` | Returns this extension's default prompt per language (`{"ja": ..., "en": ...}`; no particular language is required; defaults to `None`). It enters the system prompt regardless of `client_type` (except `task`) and can be overridden per extension in MongoDB's `extension_overrides` ([Extension default prompts and overrides](extension-prompt.md)) |
 | `conversation_start_hooks` | Async hooks run before conversation handling starts, as `{client_type: [hook, ...]}`. Additive like the prompts. Each hook receives one `ConversationContext` (`client_type`, `client_state`, `discord_channel_id`, `llm_name`) |
 | `tool_context_providers` | Values injected into the tool execution context |
 | `tool_roots` | Extra directories searched for tool `.py` files |
-| `tool_config_roots` | Directories of default tool YAML files (`llm_*.yaml` / `task_*.yaml`) shipped by the extension. A YAML with the same stem in `${CONFIG_ROOT}/tools` replaces it wholesale; put `enabled: false` there to turn a bundled tool off ([Tool contracts](tools.md)). The schedule and the periodic-run on/off of bundled tasks can be overridden per extension in MongoDB's `extension_overrides` under `tasks` ([Overriding an extension's tasks](extension-task-override.md)) |
+| `tool_config_roots` | Directories of default tool YAML files (`llm_*.yaml` / `task_*.yaml`) shipped by the extension. Users can layer changes with a YAML of the same stem in `${CONFIG_ROOT}/extensions/<extension name>/tools/` (per top-level key; `enabled: false` turns it off), and a YAML with the same stem in `${CONFIG_ROOT}/tools` fails at startup ([Tool contracts](tools.md#overriding-bundled-tools-advanced)). The schedule and the periodic-run on/off of bundled tasks can be overridden per extension in MongoDB's `extension_overrides` under `tasks` ([Overriding an extension's tasks](extension-task-override.md)) |
 | `locale_dirs` | Directories of UI message catalogs (`{locale}.yaml`) shipped by the extension. The catalog's only top-level key must be the extension's `name` ([below](#locale-catalogs)) |
 | `command_packages` | Extra packages scanned for `@register_command` handlers ([Writing commands and running them outside Discord](commands.md)) |
 | `dashboard_page` | One tab on the observability dashboard (`DashboardPage(label, group)`), where `group` is `main` (primary nav) or `admin` (overflow menu). Paths are not declared; they are derived from `name` ([Dashboard contributions](extension-dashboard.md)) |
@@ -55,6 +55,7 @@ write `requires = ("notes",)` without worrying about the order). Listing it in
 | `dashboard_public_routes` | Public routes mounted outside session auth (OAuth callbacks and the like). Paths must live under `/oauth/{name}`; validating `state` is the extension's job |
 | `http_routes` | Routes added to the shared HTTP server (a separate port from the dashboard), as `HttpRoute(method, path, handler, auth)`. No path prefix restriction; `auth` is `bearer` (default) / `public` / `deferred` ([The shared HTTP server](http-server.md)) |
 | `notes_directories` | Declares the top-level directories this extension writes to in the notes store `notes`, with their purpose (`ja` / `en`), as "name → purpose". Writes are allowed only under declared directories ([Notes store](notes.md)) |
+| `notes_watched_paths` | Returns the paths of files in the notes store `notes` whose changes should be reported as diffs (async; called on every commit) ([Notes store](notes.md#notification-of-changes-to-declared-files)) |
 | `file_storages` | Declares text file storages (`FileStorage` implementations) as "name → implementation". Users look them up with `get_file_storage(name)` / `list_file_storages()` ([Common storage interface](file-storage.md)) |
 | `config_model` | The one YAML section model this extension adds, or `None`. It lives at `extensions.<name with hyphens as underscores>` (`cfg.extensions.google_oauth` for `google-oauth`) ([Config composition](extension-config.md)) |
 | `settings_model` | The one model for settings edited on the dashboard (the settings proper), or `None`. Stored in MongoDB's `extension_settings` and read per piece of work with `load_settings()`. Every field needs a default, and it cannot share a field with `config_model()` ([Extension settings managed on screen](extension-settings.md)) |
