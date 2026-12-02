@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 ### Added
 
 - `type: resolver` 経由の会話で、選んだ具体プロバイダーへの送信が失敗したら（同じプロバイダーへの再試行を使い切ったあと。HTTP `404` / `408` / `429` / `5xx`・接続エラー・タイムアウト）、`resolve` をもう一度呼んで選び直し、別の具体プロバイダー名が返れば同じリクエストをそちらへ送り直すようにした（#393）。`LlmResolveContext` に `failure`（失敗の情報）・`reselection`（何回目の選び直しか）・`unavailable_providers`（記憶中の失敗したプロバイダー）を足した。`None`・失敗したものと同じ名前などのときは `fallback` に落とさず元のエラーで失敗させる。回数の上限は resolver エントリの `max_reselections`（既定 2。0 で選び直さない）。`chat_to_llm` の直接の呼び出し・`llm_expert`・`final_reply_provider` の書き直しは対象外。説明は `docs/ja/llm-resolver.md`
