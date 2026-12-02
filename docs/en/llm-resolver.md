@@ -66,6 +66,7 @@ expansion.
 | `script` | Yes | The Python file defining `resolve`. `${config_root}` is expanded, a `file:` prefix is optional, relative paths are relative to `CONFIG_ROOT`. `dir:` is not allowed |
 | `fallback` | Yes | A concrete provider name in `llm.providers` (not a resolver) |
 | `timeout_seconds` | No | Upper bound in seconds for an `async def resolve` (default 10) |
+| `max_reselections` | No | Upper bound on how many times `resolve` is called again to choose another provider after a send fails (an integer of 0 or more; default 2; 0 disables reselection). Counted per LLM call (see [Reselection after a failure](#reselection-after-a-failure)) |
 
 Concrete providers also accept `timeout_seconds`, with a different meaning: there it is the
 upper bound in seconds for waiting on the LLM response (default 300). A resolver's value does
@@ -73,8 +74,9 @@ not apply to the request sent to the chosen concrete provider. Zero or negative 
 startup for both.
 
 A resolver makes no HTTP calls, so `url` / `model` / `api_key_env` /
-`extra_params` / `keep_alive` and the retry settings (`max_retries` and so on; see [Automatic retries for LLM calls](llm-retry.md)) are not allowed on it. Conversely, concrete providers require `url`
-/ `model` and may not set `script` / `fallback`. Per-model system prompt additions (`prompt`) also go on
+`extra_params` / `keep_alive`, the retry settings (`max_retries` and so on; see [Automatic retries for LLM calls](llm-retry.md))
+and `cooldown_seconds` are not allowed on it. Conversely, concrete providers require `url`
+/ `model` and may not set `script` / `fallback` / `max_reselections`. Per-model system prompt additions (`prompt`) also go on
 concrete providers. Writing one on a resolver does not fail startup; it is ignored, and
 the chosen concrete provider's `prompt` is used instead (see
 [Per-provider system prompt additions](llm-provider-prompt.md)).
@@ -107,6 +109,8 @@ async def resolve(ctx) -> str | None: ...
 - An unknown name, another resolver's name (depth is limited to 1), a non-string,
   an exception or a timeout logs a warning and falls back to `fallback`. The
   conversation keeps going
+- However, when called after a send failure (when `ctx.failure` is set), it does not fall back to
+  `fallback`. See [Reselection after a failure](#reselection-after-a-failure)
 
 `ctx` is `lilla_core.services.llm_resolver.LlmResolveContext` (a frozen dataclass).
 Adding fields is non-breaking.
@@ -122,7 +126,10 @@ Adding fields is non-breaking.
 | `user_text` | Text of the latest user message (timestamp removed, truncated to 500 characters) |
 | `has_image` | `True` only when this turn's user message has an image attachment passed to the LLM as an image part |
 | `called_tool_names` | Tuple of tool names already called in this turn (in order, duplicates kept). Empty on the first call |
-| `previous_provider` | The concrete provider chosen for the previous call in this turn. `None` on the first call |
+| `previous_provider` | The concrete provider chosen for the previous call in this turn. `None` on the first call. During reselection after a failure, the name of the provider that failed |
+| `unavailable_providers` | Tuple of providers whose sends failed a while ago and that are still remembered (sorted by name). Each element has `provider` / `until` (when it is forgotten; UTC) / `error_kind` / `status` (see [Remembering failed providers](#remembering-failed-providers)) |
+| `failure` | Only during reselection after a failure, information about that failure (`provider` / `error_kind` (`"http"` / `"connection"` / `"timeout"`) / `status` / `retry_after`). `None` on normal calls |
+| `reselection` | Which reselection after a failure this is (starting at 1). `0` on normal calls |
 
 The full system prompt, tool arguments and results, and image data (data URLs, bytes) are never
 passed. An image in an earlier turn of the history does not make `has_image`
@@ -153,6 +160,68 @@ Whether a provider accepts a mid-turn switch (for example, an error when thinkin
 mode changes) is not handled by the core; align it in your script and provider
 settings.
 
+## Reselection after a failure
+
+When a send to the concrete provider chosen by the resolver fails, the core calls `resolve` again
+with the failure information in `ctx.failure`. If it returns a different concrete provider name, the
+same request (the message list including the tool results so far) is sent again to that provider.
+
+- The failures covered are those left after retries to the same provider
+  ([Automatic retries for LLM calls](llm-retry.md)) are used up, or that ended with retries not
+  configured: HTTP `404` / `408` / `429` / `5xx`, connection errors, and timeouts (covered
+  regardless of `retry_on_timeout`). Other `4xx` (`400` / `401` / `403` / `422`, etc.), failures to
+  parse the response, and rejection by the [pre-send blocklist](llm-send-guard.md) are likely to be
+  problems with the request or the settings, so no reselection happens and they fail as they are
+- Resending to another provider after a timeout may mean the original provider also processed the
+  first request, so you may be charged twice (the same reason `retry_on_timeout` defaults to
+  `false` for retries to the same provider). To avoid this, return `None` from the script when
+  `ctx.failure.error_kind == "timeout"`
+- If it returns `None`, the same name as the failed provider, an unknown name, another resolver's
+  name or a non-string, or raises an exception or times out, no reselection happens and **the call
+  fails with the original error** (it does not fall back to `fallback`, since `fallback` is often
+  the very provider that failed)
+- The upper bound on reselections is the resolver entry's `max_reselections` (default 2). Once it is
+  reached, `resolve` is not called and the call fails with the original error. The count is per LLM
+  call and restarts from 0 on the next call in the tool loop
+- The reselected provider becomes `ctx.previous_provider` on the next call in the turn
+- Reselection happens only inside `run_conversation` (conversations from Discord, extension
+  clients and tasks). Paths that call `chat_to_llm` directly, `llm_expert`, and
+  [rewriting the final reply](llm-final-reply.md) are not covered and fail as before
+
+```python
+def resolve(ctx):
+    if ctx.failure is not None:
+        # 失敗したら別のプロバイダーへ。2 回目の失敗では諦める
+        return "local" if ctx.reselection == 1 else None
+    return "deepseek-flash-high"
+```
+
+## Remembering failed providers
+
+A concrete provider whose send ended with one of the failures covered above is remembered for a
+while and appears in `ctx.unavailable_providers` in later `resolve` calls. It is remembered for the
+`Retry-After` seconds if the response had one (including when a retry to the same provider was
+skipped because it exceeded `retry_max_wait_seconds`), otherwise for the concrete provider's
+`cooldown_seconds` (default 300 seconds; 0 means it is not remembered).
+
+```yaml
+llm:
+  providers:
+    deepseek-flash-high:
+      type: openai_compat
+      url: "https://api.deepseek.com"
+      model: "deepseek-flash"
+      cooldown_seconds: 300   # 既定 300。0 で記憶しない
+```
+
+- Remembering is not limited to conversations through a resolver; it happens whenever a send to a
+  concrete provider ends with a covered failure (including `llm_expert` and direct `chat_to_llm` calls)
+- The core only remembers; it does not stop sends to remembered providers. Whether to avoid them is
+  up to the script (a fixed `llm_name` or a `!model` pin still sends even while remembered)
+- If the same provider fails again, the new failure replaces the old one. A success does not clear
+  the memory; it stays until the release time
+- It is stored in process memory and is lost on restart
+
 ## Template
 
 A copy-ready sample ships as `lilla_core/templates/llm_resolver.py`:
@@ -164,5 +233,8 @@ cp "$(python -c 'import lilla_core, pathlib; print(pathlib.Path(lilla_core.__fil
 
 By default it returns `None` and lets `fallback` decide. Fill in
 `CHANNEL_PROVIDERS` (registered channel name → key) and `VISION_PROVIDER` (the key
-for turns with images) to enable those branches. A judge-model example is included
+for turns with images) to enable those branches. Fill in
+`FAILOVER_PROVIDERS` (a list of substitute provider names) to send, right after a failed send and
+while the chosen provider is remembered, to the first name that is neither the failed one nor a
+remembered one. A judge-model example is included
 as a comment.

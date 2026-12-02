@@ -31,7 +31,8 @@ The index of the lilla-core user documentation.
 - [Recording LLM token usage](llm-usage.md) — `llm.usage_log` and the dashboard's Usage page
 - [The observability dashboard](dashboard.md) — including the exposure warning
 - [Skills](skills.md) — `!skill` and the Skills page of the dashboard
-- [Prompt templates (Jinja2)](prompt-template.md) — `{{ current_hour }}` and which prompts are expanded
+- [Prompt sources (source spec)](prompt-sources.md) — `file:` / `dir:`, `${config_root}`, `$notes` for notes
+- [Prompt templates (Jinja2)](prompt-template.md) — `{{ current_hour }}`, `notes()` for reading notes, and which prompts are expanded
 - [The shared HTTP server](http-server.md) — `http:`, Bearer tokens, adding routes from extensions
 - [Tool contracts](tools.md) — LLM tools, task tools, built-in tools
 - [Decision helper (Jev)](jev.md) — the optional `lilla_core.tool_support.jev`
@@ -39,6 +40,7 @@ The index of the lilla-core user documentation.
 - [Local file read / write (official extension pack)](files.md) — `lilla_core.extensions.files`
 - [Diary (official extension pack)](diary.md) — `lilla_core.extensions.diary`
 - [Notes store (built-in feature)](notes.md) — the always-on `notes` (`lilla_core.extensions.notes`)
+- [Memory (built-in feature)](memory.md) — the always-on `memory` (`lilla_core.extensions.memory`); remember, nightly organizing, and `memory/core.md`
 
 ## Extensions
 

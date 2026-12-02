@@ -4,8 +4,8 @@
 > differ, the Japanese version is authoritative.
 
 For the scheduled tasks an extension bundles (the `task_*.yaml` shipped through
-`tool_config_roots()`), you can override the run schedule (crontab) and enabled / disabled
-state with a single MongoDB document per extension, without editing the extension's code or
+`tool_config_roots()`), you can override the run schedule (crontab), the enabled / disabled
+state, and the prompt of tasks that use an LLM with a single MongoDB document per extension, without editing the extension's code or
 the tool YAML. Overrides are written in the per-extension document of the same
 `extension_overrides` collection used by
 [Extension default prompts and overrides](extension-prompt.md).
@@ -21,7 +21,8 @@ names (the YAML file-name stem, the same as the scheduler's job ID).
   "prompt": "(optional. A prompt override)",
   "tasks": {
     "task_diary_digest": { "schedule": "30 21 * * *" },
-    "task_diary_cleanup": { "enabled": false }
+    "task_diary_cleanup": { "enabled": false },
+    "task_hearing_diary": { "prompt": { "mode": "append", "text": "Keep today's questions short." } }
   },
   "updated_at": { "$date": "2026-10-28T00:00:00Z" }
 }
@@ -46,6 +47,7 @@ the screen, for it to take effect.
 |------|----|------|
 | `schedule` | string (crontab) | The run schedule. Interpreted, as before, in `ui.timezone` (the OS local timezone if unset) |
 | `enabled` | boolean | If `false`, the job is not registered with the scheduler |
+| `prompt` | `{"mode": "append" \| "replace", "text": string}` | The prompt of a task that uses an LLM ([`task_scheduled_llm`](scheduled-llm.md) and its subclasses). The shape and composition rules are the same as for [extension prompt overrides](extension-prompt.md) |
 
 - Overrides apply per field. Fields you do not write use the defaults (the tool's
   `schedule`, enabled).
@@ -53,15 +55,51 @@ the screen, for it to take effect.
   every task.
 - Whether `tasks` exists or what it contains has no effect on the `prompt` override (and vice
   versa).
-- The task's content and the task's prompt cannot be overridden. Write those in the tool YAML
-  or the task implementation.
+- The task's content (LLM, destination, tools, and so on) cannot be overridden. Write it in an
+  override file.
+
+## Task prompts
+
+`prompt` can be overridden only for LLM tasks the extension bundled (`task_scheduled_llm` and its
+subclasses, such as `memory`'s `task_memory_review` / `task_memory_compaction` and `diary`'s
+`task_hearing_diary`). Tasks that do not use an LLM (such as `diary`'s fair copy
+`task_write_diary`) get no field, and saving one is a 400.
+
+- The default is the prompt the extension bundled (what the YAML's `prompt` points to, such as
+  `task_prompts/{stem}.{language}.md`).
+- `append` adds the text after the default with a blank line in between; `replace` uses only the
+  typed text. The default and the typed text are each expanded with Jinja2 before being joined,
+  so the default part of `append` follows updates to the extension.
+- An empty text cannot be saved with `replace` (an empty task prompt cannot call the LLM). To
+  stop the task, use `enabled: false`.
+- The text can use the variables the task passes (`target_date` / `remember_entries` for
+  `memory`'s `task_memory_review`, `journal_path` for `task_memory_compaction`) and the common
+  `current_hour` / `notes()` ([Prompt templates](prompt-template.md)).
+- If a saved value does not fit the shape or fails to load, a WARNING is logged and the default
+  is used.
+- The prompt is read on every run. Saving applies nothing to the scheduler; it is used from the
+  next run (including `!runtask`).
 
 ## Which tasks are eligible
 
 - Only tasks the extension bundled through `tool_config_roots()` can be overridden.
-- If a user placed a YAML with the same stem in `${CONFIG_ROOT}/tools` to replace the
-  bundled one, that task is still treated as the extension's. The replacement YAML's content
-  is taken as the default, and the override is layered on top.
+- If a user layers changes onto the bundled one with a YAML in
+  `${CONFIG_ROOT}/extensions/<extension name>/tools/`, that task is still treated as the
+  extension's ([Tool contracts](tools.md#overriding-bundled-tools-advanced)).
+
+## Precedence with override files
+
+For each field (`schedule` / `enabled` / `prompt`), later entries in this order win:
+
+1. The YAML the extension bundled
+2. `tasks` in this `extension_overrides` (the dashboard)
+3. The override file in `${CONFIG_ROOT}/extensions/<extension name>/tools/`
+
+- A field written in the override file takes precedence over the dashboard value. The Settings
+  screen shows ⚠️ "The config file value takes precedence" on that field. You can still enter
+  and save it on the screen, but it is not used while the override file has that field (the
+  effective value is the file's). Once you remove the field from the override file, the value
+  saved on the screen takes effect.
 - Tasks that do not belong to an extension (core built-in tasks, or tasks from YAML only the
   user placed) are out of scope. Their schedule is decided by the user's YAML.
 

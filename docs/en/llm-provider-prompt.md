@@ -23,9 +23,10 @@ llm:
 
 ## How to write it
 
-- The value is a source spec, the same format as `prompt.system`. It starts with `file:`
+- The value is a [source spec](prompt-sources.md), the same format as `prompt.system`. It starts with `file:`
   (a single file) or `dir:` (`.md` / `.txt` files in file-name order), and you may list
-  several. `${config_root}` is expanded and relative paths resolve against `CONFIG_ROOT`.
+  several. `${config_root}` is expanded and relative paths resolve against `CONFIG_ROOT`. A value starting with `$notes`
+  is read from the notes store (it is not treated as a relative path).
 - You cannot write the text itself in YAML. A value that does not start with `file:` /
   `dir:` (inline text, or a path without a prefix) and an empty value both fail at
   startup with a `ValidationError`.

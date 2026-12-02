@@ -97,10 +97,10 @@ intents, so nothing needs to be set in the Developer Portal).
 Use the methods of `ConversationRepository` (`lilla_core.repository.conversation_repository`).
 Exposing them as an HTTP API or similar is up to the consuming application.
 
-- `list_for_client()`: includes `reactions` in each element (an empty array when there are
-  none). The shape of the existing items (`_id`, `time`, `message.role`, `message.content`) does
+- `list_for_client(limit, offset, after_id=None, since=None, before_id=None)`: includes
+  `reactions` in each element (an empty array when there are none). The shape of the existing items (`_id`, `time`, `message.role`, `message.content`) does
   not change
-- `list_reacted(limit, offset, emojis=None, after_id=None, since=None)`: returns only messages
+- `list_reacted(limit, offset, emojis=None, after_id=None, since=None, before_id=None)`: returns only messages
   that have reactions, in the same shape, order and continuation as `list_for_client()`. Giving
   several `emojis` (a character for standard emoji, a name for custom emoji) narrows to messages
   that have any of them
@@ -113,6 +113,27 @@ Exposing them as an HTTP API or similar is up to the consuming application.
   adding a duplicate or removing an emoji that is not there. It raises
   `ConversationNotFoundError` if the conversation history does not exist, and `ValueError` if
   `conversation_id` is not a valid ObjectId
+
+### Fetching more
+
+`list_for_client()` and `list_reacted()` fetch more by the same rules. Both decide before / after
+by the `(time, _id)` pair, so messages saved one after another at the same time are not missed.
+
+- No arguments: skips `offset` items in newest-first order and returns `limit` items
+- `after_id` (newer direction): returns up to `limit` messages newer than the given one, starting
+  right after the anchor, oldest first. For even newer ones, pass the `_id` of the last returned
+  element (the newest) as the next `after_id`
+- `before_id` (older direction): takes up to `limit` messages older than the given one, starting
+  right before the anchor, and returns them oldest first (the same order as `after_id`). For even
+  older ones, pass the `_id` of the first returned element (the oldest) as the next `before_id`
+- `since`: narrows to messages at or after that time (inclusive). Given together with `after_id` /
+  `before_id`, only messages that satisfy both are returned
+- Neither anchor includes itself. Do not use `offset` when fetching more (it would shift)
+- Giving both `after_id` and `before_id` is a `ValueError`. A value that is not a valid ObjectId
+  is also a `ValueError`
+- If the anchor message does not exist (expired by TTL, deleted, etc.), `ConversationNotFoundError`
+  is raised regardless of `since`. An empty list means "there are no more", so callers should
+  treat this error as the signal that "the starting point was lost; fetch again"
 
 Messages with reactions are a tiny fraction of the whole, so a partial index
 (`reactions_time_id`) covering only documents that have `reactions` is created at startup, and

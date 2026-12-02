@@ -5,7 +5,7 @@
 
 ## Requirements
 
-- Python 3.12 or later
+- Python 3.12 or later (3.14 for development and the default runtime)
 - MongoDB (used to persist conversation history, user memos, etc.)
 - A Discord bot token (see [Discord bot setup](discord-bot-setup.md) for the Discord side)
 
@@ -80,7 +80,7 @@ python -m lilla_core.bot
 See [Extension basics](extensions.md) for how to write one. The official extension
 pack (under `lilla_core.extensions`) can also be referenced by its short module name
 ([Google OAuth / Google Calendar](google.md#enabling)).
-The built-in notes store ([`notes`](notes.md)) is always loaded without being written in `LILLA_EXTENSIONS`.
+The built-in notes store ([`notes`](notes.md)) and memory ([`memory`](memory.md)) are always loaded without being written in `LILLA_EXTENSIONS`.
 
 ## Testing
 
