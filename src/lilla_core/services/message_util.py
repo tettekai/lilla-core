@@ -244,6 +244,38 @@ async def resolve_dm_channel(discord_client, user_id):
     return await user.create_dm()
 
 
+async def _resolve_target_channel(discord_client, target: str):
+    """``send_to_discord`` の ``target`` 文字列から送信先チャンネルを解決する。
+
+    ``dm:USER_ID`` は ``resolve_dm_channel`` で、``channel:CHANNEL_ID`` はキャッシュ
+    （``get_channel``、API 呼び出しなし）を試し、ミスした場合のみ ``fetch_channel``
+    （API 問い合わせ）で解決する。キャッシュだけに頼ると Bot 再起動直後などに
+    ``None`` が返り、送信時に原因の分かりにくい ``AttributeError`` になるため、
+    ``dm:`` 経路と同じ cache-then-fetch にそろえる。``fetch_channel`` の失敗
+    （チャンネルが無い・権限が無いなど）は Discord の例外のまま呼び出し元へ伝える。
+
+    Args:
+        discord_client: ``get_user`` / ``fetch_user`` / ``get_channel`` /
+            ``fetch_channel`` を持つ Discord クライアント。
+        target: ``"dm:USER_ID"`` または ``"channel:CHANNEL_ID"`` 形式の送信先。
+
+    Returns:
+        解決したチャンネル。
+
+    Raises:
+        ValueError: ``target`` の形式が不正な場合（ID が整数でない場合を含む）。
+    """
+    if target.startswith("dm:"):
+        return await resolve_dm_channel(discord_client, target.removeprefix("dm:"))
+    if target.startswith("channel:"):
+        channel_id = int(target.removeprefix("channel:"))
+        channel = discord_client.get_channel(channel_id)
+        if channel is None:
+            channel = await discord_client.fetch_channel(channel_id)
+        return channel
+    raise ValueError(f"Invalid target format: {target}")
+
+
 async def send_to_discord(
     discord_client,
     target: str,
@@ -252,20 +284,14 @@ async def send_to_discord(
 ) -> None:
     """フラグ解析 → Discord へ送信 → 条件付きで会話履歴保存。
 
-    - target: "dm:USER_ID" or "channel:CHANNEL_ID" 形式
+    - target: "dm:USER_ID" or "channel:CHANNEL_ID" 形式（どちらもキャッシュに無ければ
+      API へ問い合わせて解決する）
     - repo=None の場合は保存処理をスキップ
     - FLAG_NO_HISTORY がある場合は保存しない
     """
     flags, clean_message = parse_message_flags(raw_message)
 
-    if target.startswith("dm:"):
-        channel = await resolve_dm_channel(discord_client, target[3:])
-    elif target.startswith("channel:"):
-        channel_id = int(target[8:])
-        channel = discord_client.get_channel(channel_id)
-    else:
-        raise ValueError(f"Invalid target format: {target}")
-
+    channel = await _resolve_target_channel(discord_client, target)
     await channel.send(clean_message.strip())
 
     if repo is not None and FLAG_NO_HISTORY not in flags:

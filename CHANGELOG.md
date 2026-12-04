@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `send_to_discord`（`task_scheduled_llm` とその派生の定期タスクの通知・`diary` の清書の報告などが使う）の `target` が `channel:` のとき、チャンネルが Discord クライアントのキャッシュに無いと送信が `AttributeError` で失敗していたのを、`dm:` と同じくキャッシュに無ければ API（`fetch_channel`）へ問い合わせて解決するようにした。チャンネルが無い・権限が無いときは Discord の例外がそのまま呼び出し元へ伝わる
+
 ## [0.10.0] - 2026-12-02
 
 ### Added
