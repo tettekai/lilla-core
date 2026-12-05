@@ -485,6 +485,7 @@ Discord に見せる短い文言のカタログ。表示言語は `lilla.yaml` �
 | `resource_loader.py` | `file:` / `dir:` プレフィックス付き source spec を受け取り、単一ファイル・ディレクトリ一括（直下の `.md`/`.txt` をファイル名昇順・非再帰）読み込みを統一的に扱うユーティリティ（`load_text_resources`。**非同期**。`${config_root}` 展開対応）。パスが `$notes` / `$notes/` で始まる（`notes_logical_path`）ものは保存先 `notes`（`get_file_storage("notes")`）の `read` / `list` で読む（コアが知るのは `$notes` が保存先 `notes` であることだけ）。無いファイル・ディレクトリは空、notes のパス規則に合わない指定は `FileStoragePathError` を送出、保存先が無い・読み取りの失敗は WARNING を出して空。呼ぶたびに読み直す。説明は `docs/ja/prompt-sources.md` |
 | `path_utils.py` | ユーザー入力由来の相対パスを安全に扱う共通ユーティリティ。絶対パス・`..` セグメントの拒否（`validate_relative_path`）と、解決後のパスがルート配下にあることの確認つき解決（`resolve_within_root`）を提供する。ファイルシステム上のリソースを LLM の入力由来のパスで読み書きするツール（拡張側の実装）が利用する想定 |
 | `content_hash.py` | ファイル内容の SHA-256 ハッシュ計算ユーティリティ（`compute_content_hash` / `normalize_newlines`）。改行コードを `\n` に正規化してから計算する。外部ストレージへの書き込みの楽観的排他制御など、拡張側のツールが利用する想定 |
+| `prompt_tags.py` | 信頼しない本文を `<name>…</name>` で囲んで LLM へ渡すときのタグ抜け出し対策（`tag_pattern(name)` / `neutralize_tag(text, name)`。属性付き・空白入り・途中までの形も `[name tag]` に置き換える）。`!toolresult`・`task_channel_summary`・部屋のノートと、テンプレートのフィルタ `strip_tag` が共有する |
 | `media_utils.py` | メディアファイルの参照情報（拡張子を除いた `media_id` と `/media/files/` 配信 URL）を組み立てる共通ユーティリティ（`build_media_ref` / `MediaRef`）。メディア配信サーバー自体はコアには含まれず、拡張側で実装する想定 |
 
 ### ツール・スクリプトローダー群 (`src/lilla_core/loaders/`)
