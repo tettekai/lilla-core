@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- 信頼しない本文をタグで囲んで LLM へ渡す 3 か所（`!toolresult` の `<external_agent_response>`・`task_channel_summary` の `<channel_transcript>`・部屋のノートの `<channel_note>`）のタグ抜け出し対策が、`</tag>` / `<tag>` の形しか無害化せず、属性付き（`</channel_note x="y">`）・`<` の直後に空白のある形（`< /channel_note>`）・`>` の無い途中までの形を見逃していたのを、テンプレートのフィルタ `strip_tag` と同じ判定で `[tag名 tag]` に置き換えるようにした。判定は `utils/prompt_tags.py` に共通化した
 - `send_to_discord`（`task_scheduled_llm` とその派生の定期タスクの通知・`diary` の清書の報告などが使う）の `target` が `channel:` のとき、チャンネルが Discord クライアントのキャッシュに無いと送信が `AttributeError` で失敗していたのを、`dm:` と同じくキャッシュに無ければ API（`fetch_channel`）へ問い合わせて解決するようにした。チャンネルが無い・権限が無いときは Discord の例外がそのまま呼び出し元へ伝わる
 
 ## [0.10.0] - 2026-12-02

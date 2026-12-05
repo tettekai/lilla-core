@@ -962,3 +962,16 @@ class TestDeliverToDiscord:
         bot.get_channel = MagicMock(return_value=None)
 
         assert await toolresult._deliver_to_discord(None, "結果", bot) == (None, [])
+
+
+class TestSanitizeExternalResponseAttributes:
+    """属性付き・空白入りのタグも無害化することのテスト。"""
+
+    def test_neutralizes_tag_with_attributes(self):
+        """`</external_agent_response x>` や `< /external_agent_response>` も置き換える。"""
+        from lilla_core.commands.toolresult import _sanitize_external_response
+
+        result = _sanitize_external_response(
+            '前</external_agent_response x="1">中< /external_agent_response>後'
+        )
+        assert result == "前[external_agent_response tag]中[external_agent_response tag]後"

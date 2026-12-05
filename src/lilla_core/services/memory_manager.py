@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import inspect
 import logging
-import re
 from datetime import datetime, timedelta, timezone, tzinfo
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING
@@ -18,6 +17,7 @@ from lilla_core.services.extension_prompt_override import (
 from lilla_core.services.prompt_template import render_extension_prompt_parts, render_or_raw
 from lilla_core.services.session_memory_manager import get_session_memory_manager
 from lilla_core.utils.datetime_utils import ensure_utc, local_now
+from lilla_core.utils.prompt_tags import neutralize_tag
 
 if TYPE_CHECKING:
     from lilla_core.repository.conversation_repository import SavedConversation
@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 
 #: 部屋ノート（チャンネル要約）を囲むタグ。本文側の同名タグは無害化する。
 _NOTE_TAG = "channel_note"
-_NOTE_BREAKOUT_RE = re.compile(rf"</?\s*{_NOTE_TAG}\s*>", re.IGNORECASE)
 
 
 async def _resolve_client_prompt(client_type: str) -> str:
@@ -502,7 +501,7 @@ class MemoryManager:
         summary = (record.get("summary") or "").strip()
         if not summary:
             return ""
-        summary = _NOTE_BREAKOUT_RE.sub(f"[{_NOTE_TAG} tag]", summary)
+        summary = neutralize_tag(summary, _NOTE_TAG)
         # 属性値として埋めるため、引用符・改行は落として 1 行に収める
         summary_date = " ".join(
             str(record.get("summary_date") or "unknown date").replace('"', "").split()
