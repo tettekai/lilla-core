@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- notes の LLM ツール `llm_notes_write` の書き込み（定期タスクからの呼び出しを含む）で、FrontMatter の `lilla-` で始まるキーが追加・変更・削除されたら、エラー通知チャンネルへ `notify_warning` で警告するようにした（#387）。警告にはパス・変わったキーと前後の値・コミットのハッシュを書き、書き込みは止めない。新規作成で `lilla-` キーを持つファイルを作ったときは追加として警告する。`lilla-` 以外のキーの変更・前後で同じ値・ダッシュボードの編集 / 削除 / 復元・Git の push・`NotesStorage` からの書き込みでは警告しない。FrontMatter を読めないときと通知の失敗は WARNING ログだけ。`service.write_note()` / `notify_changes()` にキーワード引数 `source`（既定は LLM 以外）を足した。説明は `docs/ja/notes.md`
+
 ### Fixed
 
 - `send_to_discord`（`task_scheduled_llm` とその派生の定期タスクの通知・`diary` の清書の報告などが使う）の `target` が `channel:` のとき、チャンネルが Discord クライアントのキャッシュに無いと送信が `AttributeError` で失敗していたのを、`dm:` と同じくキャッシュに無ければ API（`fetch_channel`）へ問い合わせて解決するようにした。チャンネルが無い・権限が無いときは Discord の例外がそのまま呼び出し元へ伝わる

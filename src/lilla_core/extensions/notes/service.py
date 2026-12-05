@@ -54,6 +54,15 @@ MAX_LINE_CHARS = 300
 #: 大量削除の通知に添付するパッチの文字数の上限（超えた分は切り詰める）。
 MAX_ALERT_PATCH_CHARS = 200_000
 
+#: 書き込み元: LLM ツール（`llm_notes_write`）。FrontMatter の `lilla-` キーの変更を警告する。
+SOURCE_LLM_TOOL = "llm_tool"
+#: 書き込み元: それ以外（ダッシュボード・Git の push・`NotesStorage` などのコード）。
+SOURCE_OTHER = "other"
+#: lilla の動作を変える FrontMatter のキーの接頭辞。
+LILLA_FRONT_MATTER_PREFIX = "lilla-"
+#: FrontMatter の変更の警告に書く値 1 つの文字数の上限（超えた分は切り詰める）。
+MAX_FRONT_MATTER_VALUE_CHARS = 200
+
 
 @dataclass(frozen=True)
 class Entry:
@@ -135,13 +144,17 @@ async def read_note(path: Any) -> Note:
     return note
 
 
-async def write_note(path: Any, content: Any, mode: str = "overwrite") -> WriteResult:
+async def write_note(
+    path: Any, content: Any, mode: str = "overwrite", *, source: str = SOURCE_OTHER
+) -> WriteResult:
     """ノートを書く（1 回の書き込みが 1 コミット。内容が変わらなければコミットしない）。
 
     Args:
         path: 書くパス。
         content: 書く内容。
         mode: `create` / `overwrite` / `append`。
+        source: 書き込み元（`SOURCE_LLM_TOOL` なら FrontMatter の `lilla-` キーの変更を
+            警告する。既定は `SOURCE_OTHER`）。
 
     Raises:
         ValueError: `mode` が正しくない場合。
@@ -172,7 +185,9 @@ async def write_note(path: Any, content: Any, mode: str = "overwrite") -> WriteR
         result = await repo.commit({normalized: after}, f"{reason}: {normalized}")
 
     if result.commit_id is not None:
-        await notify_changes([(normalized, before or "", after)], result.commit_id, config)
+        await notify_changes(
+            [(normalized, before or "", after)], result.commit_id, config, source=source
+        )
     return WriteResult(path=normalized, created=current is None, size=len(after))
 
 
@@ -366,21 +381,131 @@ def _resolve_bot() -> Any:
 
 
 async def notify_changes(
-    changes: list[tuple[str, str, str]], commit_id: str, config: NotesConfig
+    changes: list[tuple[str, str, str]],
+    commit_id: str,
+    config: NotesConfig,
+    *,
+    source: str = SOURCE_OTHER,
 ) -> None:
     """1 回のコミットの変更（`(パス, 前, 後)`。作成は前が空、削除は後が空）を知らせる。
 
     消えた行の合計が閾値以上なら大量削除の通知（`alert_if_large_deletion_changes`）を、
     拡張が `notes_watched_paths()` で申告したファイルが変わっていれば変更の通知
-    （`alert_watched_changes`）を出す。どちらも失敗は WARNING ログだけで、書き込みの結果は
-    変えない。すべての書き込みの経路（通常の書き込み・削除・復元・Git の push）がここを通る。
-    その前に、中身が変わったノートの `llm_notes_read` のキャッシュを消す（失敗は WARNING ログだけ）。
+    （`alert_watched_changes`）を出す。書き込み元（`source`）が `SOURCE_LLM_TOOL` なら、
+    FrontMatter の `lilla-` キーの変更の警告（`alert_front_matter_changes`）も出す。
+    どれも失敗は WARNING ログだけで、書き込みの結果は変えない。すべての書き込みの経路
+    （通常の書き込み・削除・復元・Git の push）がここを通る。その前に、中身が変わったノートの
+    `llm_notes_read` のキャッシュを消す（失敗は WARNING ログだけ）。
     """
     from .read_cache import invalidate
 
     await invalidate([path for path, before, after in changes if before != after])
     await alert_if_large_deletion_changes(changes, commit_id, config)
     await alert_watched_changes(changes, commit_id)
+    if source == SOURCE_LLM_TOOL:
+        await alert_front_matter_changes(changes, commit_id)
+
+
+def lilla_front_matter(path: str, text: str) -> dict[str, Any] | None:
+    """ノートの FrontMatter のうち `lilla-` で始まるキーだけを返す。
+
+    FrontMatter が無い・空なら空の辞書。FrontMatter を YAML として読めない・辞書でない場合は
+    WARNING ログを出して None を返す（呼び出し側はそのファイルの比較を諦める）。
+    """
+    import yaml
+
+    from .read_cache import split_front_matter
+
+    try:
+        parsed = split_front_matter(text)
+    except yaml.YAMLError as e:
+        logger.warning("Failed to parse note front matter (path=%s): %s", path, e)
+        return None
+    if parsed is None or parsed[0] is None:
+        return {}
+    metadata = parsed[0]
+    if not isinstance(metadata, dict):
+        logger.warning("Note front matter is not a mapping (path=%s)", path)
+        return None
+    return {
+        key: value
+        for key, value in metadata.items()
+        if isinstance(key, str) and key.startswith(LILLA_FRONT_MATTER_PREFIX)
+    }
+
+
+def _format_front_matter_value(value: Any) -> str:
+    """警告に書く値を 1 行の文字列にする（JSON 形式。長ければ切り詰め、バッククォートは置き換える）。"""
+    import json
+
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    if len(text) > MAX_FRONT_MATTER_VALUE_CHARS:
+        text = text[:MAX_FRONT_MATTER_VALUE_CHARS] + "…"
+    return text.replace("`", "'")
+
+
+def front_matter_change_lines(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """`lilla-` キーの追加・変更・削除を、キーの名前順に 1 行ずつの文言で返す（変わらなければ空）。"""
+    from lilla_core.ui.messages import t
+
+    lines: list[str] = []
+    for key in sorted(before.keys() | after.keys()):
+        name = key.replace("`", "'")
+        if key not in before:
+            lines.append(
+                t(
+                    "notes.alert.front_matter_added",
+                    name=name,
+                    after=_format_front_matter_value(after[key]),
+                )
+            )
+        elif key not in after:
+            lines.append(
+                t(
+                    "notes.alert.front_matter_removed",
+                    name=name,
+                    before=_format_front_matter_value(before[key]),
+                )
+            )
+        elif before[key] != after[key] or type(before[key]) is not type(after[key]):
+            lines.append(
+                t(
+                    "notes.alert.front_matter_changed",
+                    name=name,
+                    before=_format_front_matter_value(before[key]),
+                    after=_format_front_matter_value(after[key]),
+                )
+            )
+    return lines
+
+
+async def alert_front_matter_changes(changes: list[tuple[str, str, str]], commit_id: str) -> None:
+    """FrontMatter の `lilla-` キーが追加・変更・削除されたファイルごとに、エラー通知チャンネルへ警告する。
+
+    LLM ツールによる書き込みだけが呼ぶ（`notify_changes` の `source`）。作成は前が空、削除は
+    後が空として比べる。FrontMatter を読めないファイルは WARNING ログを出して飛ばす。
+    通知の失敗も WARNING ログだけで、書き込みの結果は変えない。
+    """
+    try:
+        for path, before_text, after_text in changes:
+            if before_text == after_text:
+                continue
+            before = lilla_front_matter(path, before_text)
+            after = lilla_front_matter(path, after_text)
+            if before is None or after is None:
+                continue
+            lines = front_matter_change_lines(before, after)
+            if not lines:
+                continue
+            from lilla_core.core.error_notify import notify_warning
+            from lilla_core.ui.messages import t
+
+            message = t("notes.alert.front_matter_change", path=path, commit=commit_id)
+            await notify_warning(_resolve_bot(), "\n".join([message, *lines]))
+    except Exception as e:  # 通知の失敗で書き込みの結果を変えない
+        logger.warning(
+            "Failed to send front matter change alert for notes commit %s: %s", commit_id, e
+        )
 
 
 async def watched_paths() -> set[str]:

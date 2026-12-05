@@ -46,6 +46,26 @@ class TestNotesWrite:
         assert "secret" not in result["error"]
         notify.assert_awaited_once()
 
+    async def test_lilla_front_matter_change_is_alerted(
+        self, notes_repo, load_tool, alert, monkeypatch
+    ) -> None:
+        """LLM ツールの書き込みで `lilla-` キーが変われば警告し、書き込みは成功させる。"""
+        from lilla_core.ui import messages
+
+        monkeypatch.setattr(
+            messages,
+            "t",
+            lambda key, **params: " ".join([key, *(f"{k}={v}" for k, v in sorted(params.items()))]),
+        )
+        tool = load_tool("llm_notes_write")
+        content = "---\nlilla-cache-expiration-minutes: 10\n---\nbody\n"
+        result = await tool.execute({"path": "user/a.md", "content": content, "mode": "create"}, {})
+        assert result["success"] is True
+        alert.assert_awaited_once()
+        message = alert.await_args.args[1]
+        assert message.startswith("notes.alert.front_matter_change ")
+        assert "notes.alert.front_matter_added after=10 name=lilla-cache-expiration-minutes" in message
+
 
 class TestNotesRead:
     """`llm_notes_read`。"""

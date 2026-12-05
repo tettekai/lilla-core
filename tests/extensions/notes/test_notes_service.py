@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -453,6 +454,136 @@ class TestWatchedChangeAlert:
         alert.side_effect = RuntimeError("discord down")
         await service.write_note("user/core.md", "a\n", "create")
         assert (await service.read_note("user/core.md")).content == "a\n"
+
+
+class TestFrontMatterChangeAlert:
+    """LLM ツールの書き込みで FrontMatter の `lilla-` キーが変わったときの警告。"""
+
+    @pytest.fixture(autouse=True)
+    def plain_messages(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """文言はキーと引数をそのまま並べた形にする（カタログの中身に依らず確かめるため）。"""
+        from lilla_core.ui import messages
+
+        monkeypatch.setattr(
+            messages,
+            "t",
+            lambda key, **params: " ".join([key, *(f"{k}={v}" for k, v in sorted(params.items()))]),
+        )
+
+    def _messages(self, alert) -> list[str]:
+        """送られた通知のうち、FrontMatter の変更の警告の本文を返す。"""
+        return [
+            c.args[1] for c in alert.await_args_list
+            if c.args[1].startswith("notes.alert.front_matter_change ")
+        ]
+
+    @staticmethod
+    def _note(front_matter: str, body: str = "body\n") -> str:
+        """FrontMatter つきのノートの本文を作る。"""
+        return f"---\n{front_matter}---\n{body}"
+
+    async def _llm_write(self, path: str, content: str, mode: str = "overwrite"):
+        """LLM ツールとして書く。"""
+        return await service.write_note(path, content, mode, source=service.SOURCE_LLM_TOOL)
+
+    async def test_added_changed_removed(self, notes_repo, alert) -> None:
+        """追加・変更・削除をキーの名前順に、前後の値とコミットを添えて 1 通で警告する。"""
+        await service.write_note(
+            "user/a.md", self._note("lilla-a: 1\nlilla-b: x\ntitle: t\n"), "create"
+        )
+        await self._llm_write("user/a.md", self._note("lilla-a: 2\nlilla-c: [1, 2]\ntitle: t\n"))
+
+        messages = self._messages(alert)
+        assert len(messages) == 1
+        lines = messages[0].split("\n")
+        assert lines[0].startswith("notes.alert.front_matter_change ")
+        assert "path=user/a.md" in lines[0] and "commit=" in lines[0]
+        commit = lines[0].split("commit=")[1].split(" ")[0]
+        assert len(commit) == 40
+        assert lines[1:] == [
+            "notes.alert.front_matter_changed after=2 before=1 name=lilla-a",
+            'notes.alert.front_matter_removed before="x" name=lilla-b',
+            "notes.alert.front_matter_added after=[1, 2] name=lilla-c",
+        ]
+        assert (await service.read_note("user/a.md")).content.startswith("---\nlilla-a: 2\n")
+
+    async def test_create_and_append_are_added(self, notes_repo, alert) -> None:
+        """新規作成（create / append で作った場合も）で `lilla-` キーがあれば追加として警告する。"""
+        await self._llm_write("user/a.md", self._note("lilla-x: 5\n"), "create")
+        await self._llm_write("user/b.md", self._note("lilla-y: on\n"), "append")
+        messages = self._messages(alert)
+        assert len(messages) == 2
+        assert "notes.alert.front_matter_added after=5 name=lilla-x" in messages[0]
+        assert "path=user/b.md" in messages[1]
+
+    async def test_non_lilla_keys_and_same_values_are_not_alerted(self, notes_repo, alert) -> None:
+        """`lilla-` 以外のキーだけの変更・値が同じ・本文だけの変更・FrontMatter なしは警告しない。"""
+        await self._llm_write("user/a.md", self._note("lilla-a: 1\ntitle: t\n"), "create")
+        alert.reset_mock()
+        await self._llm_write("user/a.md", self._note("title: u\nlilla-a: 1\n"))
+        await self._llm_write("user/a.md", self._note("title: u\nlilla-a: 1\n", "other\n"))
+        await self._llm_write("user/b.md", "plain\n", "create")
+        await self._llm_write("user/c.md", self._note("title: t\n"), "create")
+        assert self._messages(alert) == []
+
+    async def test_other_sources_are_not_alerted(self, notes_repo, alert) -> None:
+        """ダッシュボード・`NotesStorage` などの書き込み（既定の source）・削除・復元では警告しない。"""
+        await service.write_note("user/a.md", self._note("lilla-a: 1\n"), "create")
+        await service.write_note("user/a.md", self._note("lilla-a: 2\n"), "overwrite")
+        await NotesStorage().write("user/b.md", self._note("lilla-b: 1\n"), "create")
+        await service.restore_previous_version("user/a.md")
+        await service.delete_note("user/a.md")
+        assert self._messages(alert) == []
+
+    async def test_parse_failure_only_logs(self, notes_repo, alert, caplog) -> None:
+        """FrontMatter を読めなければ WARNING ログだけで、書き込みは成功させる。"""
+        with caplog.at_level(logging.WARNING):
+            result = await self._llm_write("user/a.md", self._note("lilla-a: [\n"), "create")
+            await self._llm_write("user/b.md", self._note("- lilla-a\n"), "create")
+        assert result.created is True
+        assert "Failed to parse note front matter" in caplog.text
+        assert "front matter is not a mapping" in caplog.text
+        assert self._messages(alert) == []
+
+    async def test_alert_failure_does_not_fail_write(self, notes_repo, alert, caplog) -> None:
+        """通知に失敗しても書き込みは成功させる。"""
+        alert.side_effect = RuntimeError("discord down")
+        with caplog.at_level(logging.WARNING):
+            await self._llm_write("user/a.md", self._note("lilla-a: 1\n"), "create")
+        assert (await service.read_note("user/a.md")).content.startswith("---\nlilla-a: 1")
+        assert "Failed to send front matter change alert" in caplog.text
+
+    async def test_deletion_is_removed(self, alert) -> None:
+        """LLM 由来の削除（将来のツール）なら、消えたキーを削除として警告する。"""
+        await service.alert_front_matter_changes(
+            [("user/a.md", self._note("lilla-a: 1\n"), "")], "c" * 40
+        )
+        message = alert.await_args.args[1]
+        assert "notes.alert.front_matter_removed before=1 name=lilla-a" in message
+
+    def test_long_values_and_backticks(self) -> None:
+        """長い値は切り詰め、バッククォートは置き換える。"""
+        lines = service.front_matter_change_lines({}, {"lilla-a": "`" + "x" * 500})
+        assert "`" not in lines[0].split("after=")[1]
+        assert "…" in lines[0]
+
+
+class TestFrontMatterAlertCatalog:
+    """FrontMatter の変更の警告の文言が ja / en のカタログにあること。"""
+
+    @pytest.mark.parametrize("locale", ["ja", "en"])
+    def test_keys_exist(self, locale: str) -> None:
+        """どのキーもカタログにあり、引数が埋まる。"""
+        import yaml
+
+        from lilla_core.extensions import notes
+
+        path = Path(notes.__file__).parent / "locales" / f"{locale}.yaml"
+        alert = yaml.safe_load(path.read_text(encoding="utf-8"))["notes"]["alert"]
+        params = {"path": "user/a.md", "commit": "c", "name": "lilla-a", "before": "1", "after": "2"}
+        for key in ("front_matter_change", "front_matter_added",
+                    "front_matter_changed", "front_matter_removed"):
+            assert "{" not in alert[key].format(**params)
 
 
 class TestDiffStats:
