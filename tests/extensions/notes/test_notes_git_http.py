@@ -318,16 +318,17 @@ class TestPush:
         assert alert.await_args.kwargs["attachment_text"].count("-1\n") == 1
 
     async def test_watched_path_change_alerts(
-        self, server, git, tmp_path: Path, alert, plain_messages, watch_paths
+        self, server, git, tmp_path: Path, alert, info_alert, plain_messages, watch_paths
     ) -> None:
-        """push でも、申告されたファイルの作成・変更を知らせる（申告外は知らせない）。"""
+        """push でも、申告されたファイルの作成・変更を INFO で知らせる（申告外は知らせない）。"""
         await service.write_note("user/seed.md", "s\n")
         watch_paths(["user/core.md"])
         work = await _clone(git, server, tmp_path)
         await _commit(git, work, {"user/core.md": "a\n", "user/other.md": "x\n"})
         code, out = await git("push", cwd=work)
         assert code == 0, out
-        messages = [c.args[1] for c in alert.await_args_list]
+        alert.assert_not_awaited()
+        messages = [c.args[1] for c in info_alert.await_args_list]
         assert len(messages) == 1
         assert messages[0].startswith("notes.alert.watched_change ")
         assert "path=user/core.md" in messages[0] and "added=1" in messages[0]

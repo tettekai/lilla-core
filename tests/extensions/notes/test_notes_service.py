@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -387,6 +388,25 @@ class TestWatchedChangeAlert:
             "t",
             lambda key, **params: " ".join([key, *(f"{k}={v}" for k, v in sorted(params.items()))]),
         )
+
+    @pytest.fixture
+    def alert(self, info_alert: AsyncMock) -> AsyncMock:
+        """このクラスでは、申告したファイルの変更の通知先（`notify_info`）を `alert` として見る。"""
+        return info_alert
+
+    async def test_uses_notify_info_not_notify_warning(
+        self, notes_repo, info_alert, watch_paths, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """申告したファイルの変更は `notify_info` で知らせ、`notify_warning` は使わない。"""
+        from lilla_core.core import error_notify
+
+        warning = AsyncMock()
+        monkeypatch.setattr(error_notify, "notify_warning", warning)
+        watch_paths(["user/core.md"])
+        await service.write_note("user/core.md", "a\n", "create")
+
+        assert len(self._watched_messages(info_alert)) == 1
+        warning.assert_not_awaited()
 
     def _watched_messages(self, alert) -> list[str]:
         """送られた通知のうち、申告したファイルの変更の通知の本文を返す。"""

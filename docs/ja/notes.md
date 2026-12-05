@@ -268,10 +268,24 @@ lilla-cache-expiration-minutes: 60
 戻す前の内容が新しい「直前の版」になるので、戻したことも取り消せます。それより前の版は、
 リポジトリを `git log` などで直接見てください。
 
+## 通知の送り先
+
+下の各節の通知は、レベルによって Discord の送り先が変わります。
+
+| レベル | 送り先 | 使う通知 |
+|--------|--------|----------|
+| INFO | お知らせチャンネル（`discord.info_channel_id`） | 申告されたファイルの変更 |
+| WARNING | お知らせチャンネル（`discord.info_channel_id`） | 大きく消える変更・FrontMatter の `lilla-` キーの変更 |
+| ERROR | エラー通知チャンネル（`discord.error_channel_id`） | ツールの想定外のエラーなど |
+
+どちらのチャンネルも任意です。未設定ならそのレベルの通知は Discord へ出さず、ログにだけ出します。
+もう一方のチャンネルへは送りません（`info_channel_id` が未設定でエラー通知チャンネルだけを設定して
+いても、INFO / WARNING はエラー通知チャンネルへ届きません）。書き込みの結果は送り先の有無で変わりません。
+
 ## 大きく消える変更の通知
 
 上書き・削除・復元で消える行が `deletion_alert_lines`（既定 50）以上なら、WARNING ログに出し、
-エラー通知チャンネル（`discord.error_channel_id`）へ知らせます。ファイルの削除は全行を消えた行として
+お知らせチャンネル（`discord.info_channel_id`）へ知らせます。ファイルの削除は全行を消えた行として
 数えます。`append` は行を消さないため対象外です。
 
 通知には、パス・追加と削除の行数・コミットのハッシュを書き、差分（unified diff）を `.patch` の
@@ -282,8 +296,8 @@ lilla-cache-expiration-minutes: 60
 
 FrontMatter の `lilla-` で始まるキー（例: [キャッシュ](#読んだノートを会話に残すキャッシュ) の
 `lilla-cache-expiration-minutes`）は lilla の動作を変えます。LLM ツール（`llm_notes_write`）の書き込みで
-これらのキーが追加・変更・削除されたら、WARNING ログに出し、エラー通知チャンネル
-（`discord.error_channel_id`）へ警告します。書き込みそのものは止めません。
+これらのキーが追加・変更・削除されたら、WARNING ログに出し、お知らせチャンネル
+（`discord.info_channel_id`）へ警告します。書き込みそのものは止めません。
 
 - 対象は LLM ツールによる書き込みだけです。通常会話だけでなく、定期タスク（memory の
   `task_memory_review` など）が `llm_notes_write` を呼んだ場合も含みます。ダッシュボードでの編集・削除・
@@ -299,9 +313,10 @@ FrontMatter の `lilla-` で始まるキー（例: [キャッシュ](#読んだ�
 
 拡張は `Extension.notes_watched_paths()`（非同期）で、変わったら知らせてほしいファイルのパスを
 申告できます。申告されたファイルが
-変わると、どの経路（LLM ツール・ダッシュボード・`/notes.git` への push・削除・復元）でも、エラー通知
-チャンネルへパス・追加と削除の行数・コミットのハッシュを書き、差分を `.patch` で添えて知らせます。
-中身の変わらない書き込みは知らせません。
+変わると、どの経路（LLM ツール・ダッシュボード・`/notes.git` への push・削除・復元）でも、INFO ログに
+出し、お知らせチャンネル（`discord.info_channel_id`）へパス・追加と削除の行数・コミットのハッシュを書き、
+差分を `.patch` で添えて知らせます。申告したファイルが変わるのは通常の運用なので、警告（WARNING）では
+なくお知らせ（INFO）として出します。中身の変わらない書き込みは知らせません。
 
 ```python
 class MyExtension(Extension):
