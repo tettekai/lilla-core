@@ -11,10 +11,16 @@ prompt:
 
 discord:
   my_user_id: "XXXXXXXXX"
-  # エラー通知・承認依頼の送信先チャンネル ID（Discord のチャンネル snowflake）。
+  # 通知・承認依頼の送信先チャンネル ID（Discord のチャンネル snowflake）。
   # 名前ではなく ID で一意に指定する（同名チャンネルが他ギルドにあっても誤送信しない）。
-  # 未設定ならそれぞれスキップされる。
+  # 未設定ならそれぞれ Discord へは送らずスキップされる（ログには出る）。
+  # error_channel_id はエラー（ERROR）の送信先。
   # error_channel_id: "XXXXXXXXX"
+  # info_channel_id はお知らせ（INFO と WARNING。notes の大量削除・申告されたファイルの
+  # 変更の通知など）の送信先。未設定なら INFO / WARNING は Discord へ出さず、
+  # error_channel_id へもフォールバックしない（逆に error_channel_id が未設定でも、
+  # ERROR を info_channel_id へは送らない）。
+  # info_channel_id: "XXXXXXXXX"
   # approval_channel_id: "XXXXXXXXX"
   # 入口の作法を変えたいチャンネルの登録リスト（未設定・空なら現行どおり
   # メンションか DM のときだけ会話を始める）。`name` は設定上の別名で、

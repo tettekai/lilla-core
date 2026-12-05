@@ -363,7 +363,11 @@ class DiscordConfig(BaseModel):
     # 状態（未設定）のまま動き続けること自体が思想と矛盾するため、デフォルト値を
     # 持たせず起動時に fail-fast させる。
     my_user_id: str
+    # ERROR（`notify_error`）の送信先。未設定なら Discord へは送らない。
     error_channel_id: str | None = None
+    # INFO / WARNING（`notify_info` / `notify_warning`）の送信先。未設定なら Discord へは
+    # 送らず、`error_channel_id` へもフォールバックしない。
+    info_channel_id: str | None = None
     approval_channel_id: str | None = None
     # 入口の作法を変えたいチャンネルの登録リスト。未設定・空リストなら受信動作は
     # 現行のまま（メンション or DM）で、会話履歴は登録の有無によらず全チャンネル

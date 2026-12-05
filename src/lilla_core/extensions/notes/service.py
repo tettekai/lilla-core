@@ -480,7 +480,7 @@ def front_matter_change_lines(before: dict[str, Any], after: dict[str, Any]) -> 
 
 
 async def alert_front_matter_changes(changes: list[tuple[str, str, str]], commit_id: str) -> None:
-    """FrontMatter の `lilla-` キーが追加・変更・削除されたファイルごとに、エラー通知チャンネルへ警告する。
+    """FrontMatter の `lilla-` キーが追加・変更・削除されたファイルごとに、お知らせチャンネルへ警告する。
 
     LLM ツールによる書き込みだけが呼ぶ（`notify_changes` の `source`）。作成は前が空、削除は
     後が空として比べる。FrontMatter を読めないファイルは WARNING ログを出して飛ばす。
@@ -538,7 +538,7 @@ async def watched_paths() -> set[str]:
 
 
 async def alert_watched_changes(changes: list[tuple[str, str, str]], commit_id: str) -> None:
-    """申告されたパスのファイルが変わっていれば、ファイルごとに差分をエラー通知チャンネルへ知らせる。
+    """申告されたパスのファイルが変わっていれば、ファイルごとに差分を INFO でお知らせチャンネルへ知らせる。
 
     中身が同じもの（前と後が等しい）は知らせない。通知の失敗は WARNING ログだけ。
     """
@@ -552,7 +552,7 @@ async def alert_watched_changes(changes: list[tuple[str, str, str]], commit_id: 
             return
         import asyncio
 
-        from lilla_core.core.error_notify import notify_warning
+        from lilla_core.core.error_notify import notify_info
         from lilla_core.ui.messages import t
 
         for path, before, after in targets:
@@ -569,7 +569,7 @@ async def alert_watched_changes(changes: list[tuple[str, str, str]], commit_id: 
                 added=stats.added,
                 commit=commit_id,
             )
-            await notify_warning(
+            await notify_info(
                 _resolve_bot(),
                 message,
                 attachment_name=f"notes-{commit_id[:12]}.patch",
@@ -582,7 +582,7 @@ async def alert_watched_changes(changes: list[tuple[str, str, str]], commit_id: 
 async def alert_if_large_deletion_changes(
     changes: list[tuple[str, str, str]], commit_id: str, config: NotesConfig
 ) -> None:
-    """消えた行の合計が閾値以上なら、統計・コミットハッシュ・パッチをエラー通知チャンネルへ知らせる。
+    """消えた行の合計が閾値以上なら、統計・コミットハッシュ・パッチを WARNING でお知らせチャンネルへ知らせる。
 
     1 回のコミットで変わったファイル（`(パス, 前, 後)`。削除は後が空文字）をまとめて数える。
     通常の書き込みは 1 ファイル、Git の push は複数ファイルになりうる。書き込みはもう

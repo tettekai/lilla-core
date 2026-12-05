@@ -9,7 +9,13 @@
 
 ### Added
 
-- notes の LLM ツール `llm_notes_write` の書き込み（定期タスクからの呼び出しを含む）で、FrontMatter の `lilla-` で始まるキーが追加・変更・削除されたら、エラー通知チャンネルへ `notify_warning` で警告するようにした（#387）。警告にはパス・変わったキーと前後の値・コミットのハッシュを書き、書き込みは止めない。新規作成で `lilla-` キーを持つファイルを作ったときは追加として警告する。`lilla-` 以外のキーの変更・前後で同じ値・ダッシュボードの編集 / 削除 / 復元・Git の push・`NotesStorage` からの書き込みでは警告しない。FrontMatter を読めないときと通知の失敗は WARNING ログだけ。`service.write_note()` / `notify_changes()` にキーワード引数 `source`（既定は LLM 以外）を足した。説明は `docs/ja/notes.md`
+- Discord のお知らせチャンネル `discord.info_channel_id`（任意）を足した（#405）。INFO と WARNING の知らせの送信先で、未設定なら Discord へは出さずログだけを出す（`error_channel_id` へはフォールバックしない）。INFO の知らせ用に `core/error_notify.py` の `notify_info(bot, message, *, attachment_name=None, attachment_text=None)` を足した
+- notes の LLM ツール `llm_notes_write` の書き込み（定期タスクからの呼び出しを含む）で、FrontMatter の `lilla-` で始まるキーが追加・変更・削除されたら、`notify_warning` で警告するようにした（#387。送信先は下記 #405 の変更によりお知らせチャンネル）。警告にはパス・変わったキーと前後の値・コミットのハッシュを書き、書き込みは止めない。新規作成で `lilla-` キーを持つファイルを作ったときは追加として警告する。`lilla-` 以外のキーの変更・前後で同じ値・ダッシュボードの編集 / 削除 / 復元・Git の push・`NotesStorage` からの書き込みでは警告しない。FrontMatter を読めないときと通知の失敗は WARNING ログだけ。`service.write_note()` / `notify_changes()` にキーワード引数 `source`（既定は LLM 以外）を足した。説明は `docs/ja/notes.md`
+
+### Changed
+
+- `notify_warning()`（notes の大量削除の通知・FrontMatter の `lilla-` キーの変更の警告など）の送信先を、エラー通知チャンネル（`discord.error_channel_id`）からお知らせチャンネル（`discord.info_channel_id`）へ変えた（#405）。ログのレベルは WARNING のまま。`info_channel_id` が未設定なら Discord へは出さないため、エラー通知チャンネルだけを設定しているホストでは、これまで Discord に届いていた WARNING が届かなくなる。引き続き受け取るには `info_channel_id` を設定すること。`notify_error()` の送信先は変えていない
+- notes の申告されたファイル（`Extension.notes_watched_paths()`）の変更の通知を、WARNING（`notify_warning`）から INFO（`notify_info`）に変えた（#405）。送信先はお知らせチャンネルで、`.patch` の添付は今までどおり。説明は `docs/ja/notes.md`
 
 ### Fixed
 

@@ -131,7 +131,7 @@ MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`en
 （memory は `Extension.notes_watched_paths()` で `core.md` を申告しません）。
 
 一度に多くの行が消える変更は、notes の [大きく消える変更の通知](notes.md#大きく消える変更の通知) で
-従来どおりエラー通知チャンネルへ知らせます。中身を確かめたいときは、ダッシュボードの「ノート」画面の
+お知らせチャンネル（`discord.info_channel_id`。未設定なら Discord へは出しません）へ知らせます。中身を確かめたいときは、ダッシュボードの「ノート」画面の
 「直前の版」や、`/notes.git` を clone して Git の履歴を見てください。
 
 ## 注意
