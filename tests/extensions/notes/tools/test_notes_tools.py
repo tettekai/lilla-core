@@ -28,10 +28,11 @@ class TestNotesWrite:
     async def test_rejects_root_and_unknown_top_level(self, notes_repo, load_tool) -> None:
         """ルート直下・許可リスト外のトップレベルへは書けず、書ける場所を案内する。"""
         tool = load_tool("llm_notes_write")
-        for path in ("a.md", "other/a.md"):
-            result = await tool.execute({"path": path, "content": "x", "mode": "create"}, {})
-            assert result["success"] is False and "user/" in result["error"]
-        assert await service.list_entries("") == []
+        for path in ("a.md", ".gitignore", "other/a.md"):
+            for mode in ("create", "overwrite"):
+                result = await tool.execute({"path": path, "content": "x", "mode": mode}, {})
+                assert result["success"] is False and "user/" in result["error"]
+        assert [e.path for e in await service.list_entries("")] == [".gitignore"]
 
     async def test_unexpected_error_is_notified(self, notes_repo, load_tool, notify, monkeypatch) -> None:
         """想定外の例外は汎用の文言にして通知へ流す。"""
@@ -116,7 +117,8 @@ class TestNotesList:
         assert (await tool.execute({"path": "none"}, {}))["success"] is False
         assert (await tool.execute({"path": "", "pattern": " "}, {}))["success"] is False
         top = await tool.execute({"path": ""}, {})
-        assert top["success"] is True and top["data"]["entries"] == []
+        assert top["success"] is True
+        assert [e["path"] for e in top["data"]["entries"]] == [".gitignore"]
 
 
 class TestNotesSearch:

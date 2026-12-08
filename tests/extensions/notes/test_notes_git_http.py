@@ -137,16 +137,20 @@ class TestCloneAndFetch:
         assert code == 0, out
         assert (work / "user" / "memo.md").read_text(encoding="utf-8") == "v2"
 
-    async def test_clone_empty_repository(self, server, git, tmp_path: Path) -> None:
+    async def test_clone_new_repository(self, server, git, tmp_path: Path) -> None:
+        """作ったばかりのリポジトリはルートの `.gitignore` だけを持つ。"""
+        from lilla_core.extensions.notes.repository import INITIAL_GITIGNORE
+
         work = await _clone(git, server, tmp_path)
         assert (work / ".git").is_dir()
+        assert (work / ".gitignore").read_text(encoding="utf-8") == INITIAL_GITIGNORE
 
 
 @requires_git
 class TestPush:
     """push の成功と拒否。"""
 
-    async def test_push_to_empty_repository(self, server, git, tmp_path: Path, notes_repo) -> None:
+    async def test_push_to_new_repository(self, server, git, tmp_path: Path, notes_repo) -> None:
         work = await _clone(git, server, tmp_path)
         await _commit(git, work, {"user/a.md": "first"})
         code, out = await git("push", "origin", "HEAD:main", cwd=work)
@@ -232,6 +236,52 @@ class TestPush:
         assert code != 0
         assert "non-fast-forward updates are not allowed" in out
         assert (await notes_repo.get("user/a.md")).content == "two"
+
+    async def test_root_gitignore_can_be_changed_deleted_and_added(
+        self, server, git, tmp_path: Path, notes_repo
+    ) -> None:
+        """ルートの `.gitignore` だけは変更・削除・追加（既存リポジトリへの手動追加）を push できる。"""
+        work = await _clone(git, server, tmp_path)
+        await _commit(git, work, {".gitignore": ".DS_Store\n*.tmp\n"})
+        code, out = await git("push", cwd=work)
+        assert code == 0, out
+        assert (await notes_repo.get(".gitignore")).content == ".DS_Store\n*.tmp\n"
+
+        await _commit(git, work, {".gitignore": None})
+        code, out = await git("push", cwd=work)
+        assert code == 0, out
+        assert await notes_repo.get(".gitignore") is None
+
+        await _commit(git, work, {".gitignore": "Thumbs.db\n"})
+        code, out = await git("push", cwd=work)
+        assert code == 0, out
+        assert (await notes_repo.get(".gitignore")).content == "Thumbs.db\n"
+
+    async def test_root_gitignore_gets_other_checks(
+        self, server, git, tmp_path: Path, notes_repo
+    ) -> None:
+        """ルートの `.gitignore` にも文字数の上限と UTF-8 の検査はかかる。"""
+        work = await _clone(git, server, tmp_path)
+        await _commit(git, work, {".gitignore": "x" * 201})
+        code, out = await git("push", cwd=work)
+        assert code != 0
+        assert "file is too large: .gitignore" in out
+
+        work = await _clone(git, server, tmp_path, "work2")
+        (work / ".gitignore").write_bytes(b"\xff\xfe\x00")
+        await _commit(git, work, {})
+        code, out = await git("push", cwd=work)
+        assert code != 0
+        assert "file is not UTF-8 text: .gitignore" in out
+
+    async def test_rejects_other_root_dotfile(self, server, git, tmp_path: Path, notes_repo) -> None:
+        """ルートの `.gitignore` 以外のドットファイルは今までどおり断る。"""
+        work = await _clone(git, server, tmp_path)
+        await _commit(git, work, {".gitattributes": "* text=auto\n"})
+        code, out = await git("push", cwd=work)
+        assert code != 0
+        assert "path is not writable: .gitattributes" in out
+        assert await notes_repo.get(".gitattributes") is None
 
     async def test_rejects_root_file(self, server, git, tmp_path: Path, notes_repo) -> None:
         await service.write_note("user/a.md", "one")
