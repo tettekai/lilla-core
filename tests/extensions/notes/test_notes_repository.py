@@ -6,13 +6,22 @@ from pathlib import Path
 
 import pytest
 
-from lilla_core.extensions.notes.repository import BRANCH_REF, NotesRepository
+from lilla_core.extensions.notes.repository import (
+    BRANCH_REF,
+    GITIGNORE_PATH,
+    INITIAL_GITIGNORE,
+    NotesRepository,
+)
 
 
 @pytest.fixture
 async def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NotesRepository:
-    """`tmp_path` に作った bare リポジトリ（コミット時刻は 1 回ごとに 1 秒進む）。"""
-    ticks = iter(range(1_800_000_000, 1_900_000_000))
+    """`tmp_path` に作った bare リポジトリ（コミット時刻は 1 回ごとに 1 秒進む）。
+
+    新規作成時の `.gitignore` の初期コミットが 1_799_999_999 を使い、テストのコミットは
+    1_800_000_000 から始まる。
+    """
+    ticks = iter(range(1_799_999_999, 1_900_000_000))
     monkeypatch.setattr(NotesRepository, "_now", staticmethod(lambda: next(ticks)))
     repository = NotesRepository(tmp_path / "notes.git")
     await repository.init_repository()
@@ -36,6 +45,37 @@ class TestInitRepository:
         await NotesRepository(path).init_repository()
         assert (path / "HEAD").read_text().strip() == "ref: refs/heads/main"
         assert (path / "objects").is_dir()
+
+    async def test_new_repository_has_gitignore_commit(self, tmp_path: Path) -> None:
+        """新規作成時はルートの `.gitignore` だけを持つ初期コミットを作る。"""
+        path = tmp_path / "notes.git"
+        repository = NotesRepository(path)
+        await repository.init_repository()
+        assert _log(path) == ["create: .gitignore"]
+        note = await repository.get(GITIGNORE_PATH)
+        assert note.content == INITIAL_GITIGNORE
+        assert note.content.splitlines() == [".DS_Store", "Thumbs.db", "desktop.ini"]
+        assert [m.path for m in await repository.list_under("")] == [".gitignore"]
+
+    async def test_existing_repository_gets_no_gitignore(self, tmp_path: Path) -> None:
+        """既存のリポジトリ（コミットの有無によらず）を開いても `.gitignore` は足さない。"""
+        from dulwich.repo import Repo
+
+        empty = tmp_path / "empty.git"
+        empty.mkdir()
+        Repo.init_bare(str(empty), default_branch=b"main")
+        opened = NotesRepository(empty)
+        await opened.init_repository()
+        assert await opened.list_under("") == []
+
+        path = tmp_path / "notes.git"
+        first = NotesRepository(path)
+        await first.init_repository()
+        await first.commit({GITIGNORE_PATH: None, "user/a.md": "x"}, "delete: .gitignore")
+        reopened = NotesRepository(path)
+        await reopened.init_repository()
+        assert await reopened.get(GITIGNORE_PATH) is None
+        assert [m.path for m in await reopened.list_under("")] == ["user/a.md"]
 
     async def test_uses_empty_directory(self, tmp_path: Path) -> None:
         """空のディレクトリ（ボリュームのマウント先など）にはそのまま作る。"""
@@ -81,10 +121,10 @@ class TestInitRepository:
 class TestReadAndWrite:
     """コミットと読み取り。"""
 
-    async def test_empty(self, repo: NotesRepository) -> None:
-        """コミットが無くても読める。"""
+    async def test_new_repository(self, repo: NotesRepository) -> None:
+        """作ったばかりのリポジトリはルートの `.gitignore` だけを持つ。"""
         assert await repo.get("a.md") is None
-        assert await repo.list_under("") == []
+        assert [m.path for m in await repo.list_under("")] == [".gitignore"]
         assert await repo.search("", "x", 10) == ([], False)
 
     async def test_commit_and_get(self, repo: NotesRepository) -> None:
@@ -97,20 +137,24 @@ class TestReadAndWrite:
         assert (note.content, note.size) == ("v2", 2)
         assert note.created_at == datetime.fromtimestamp(1_800_000_000, tz=timezone.utc)
         assert note.updated_at == datetime.fromtimestamp(1_800_000_001, tz=timezone.utc)
-        assert _log(repo.path) == ["overwrite: diary/a.md", "create: diary/a.md"]
+        assert _log(repo.path) == [
+            "overwrite: diary/a.md",
+            "create: diary/a.md",
+            "create: .gitignore",
+        ]
 
     async def test_unchanged_content_is_not_committed(self, repo: NotesRepository) -> None:
         """内容が変わらなければコミットしない。"""
         await repo.commit({"a.md": "x"}, "create: a.md")
         assert (await repo.commit({"a.md": "x"}, "overwrite: a.md")).commit_id is None
-        assert len(_log(repo.path)) == 1
+        assert _log(repo.path) == ["create: a.md", "create: .gitignore"]
 
     async def test_delete(self, repo: NotesRepository) -> None:
         """None は削除になる。"""
         await repo.commit({"a.md": "x", "b.md": "y"}, "create: a.md")
         await repo.commit({"a.md": None}, "delete: a.md")
         assert await repo.get("a.md") is None
-        assert [m.path for m in await repo.list_under("")] == ["b.md"]
+        assert [m.path for m in await repo.list_under("")] == [".gitignore", "b.md"]
 
     async def test_non_ascii_path_and_content(self, repo: NotesRepository) -> None:
         """日本語のパスと本文をそのまま扱う。"""
@@ -144,7 +188,7 @@ class TestReadAndWrite:
         other = NotesRepository(repo.path)
         await other.commit({"a.md": "y", "b.md": "z"}, "overwrite: a.md")
         assert (await repo.get("a.md")).content == "y"
-        assert [m.path for m in await repo.list_under("")] == ["a.md", "b.md"]
+        assert [m.path for m in await repo.list_under("")] == [".gitignore", "a.md", "b.md"]
 
     async def test_rejects_stale_head(self, repo: NotesRepository, monkeypatch) -> None:
         """読んだ後に `main` が動いていたら上書きせずに落とす。"""

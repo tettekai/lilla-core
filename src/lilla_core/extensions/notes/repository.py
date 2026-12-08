@@ -39,6 +39,10 @@ COMMITTER = b"Lilla notes <notes@lilla.invalid>"
 FILE_MODE = 0o100644
 #: コミットメッセージの先頭に書く操作の種類。
 REASONS = ("create", "overwrite", "append", "delete", "restore")
+#: 新規作成時にルートへ置く `.gitignore` のパス。
+GITIGNORE_PATH = ".gitignore"
+#: 新規作成時にルートへ置く `.gitignore` の中身（OS が作る不要ファイル）。
+INITIAL_GITIGNORE = ".DS_Store\nThumbs.db\ndesktop.ini\n"
 
 
 @dataclass(frozen=True)
@@ -144,7 +148,8 @@ class NotesRepository:
     # --- 初期化 -----------------------------------------------------------
 
     async def init_repository(self) -> None:
-        """リポジトリを開く（無ければ `main` を指す bare リポジトリを作る）。"""
+        """リポジトリを開く（無ければ `main` を指す bare リポジトリを作り、ルートの `.gitignore` を
+        初期コミットする）。"""
         await asyncio.to_thread(self._open)
 
     def _open(self) -> Repo:
@@ -162,6 +167,7 @@ class NotesRepository:
             if not path.exists() or not any(path.iterdir()):
                 path.mkdir(parents=True, exist_ok=True)
                 repo = Repo.init_bare(str(path), default_branch=b"main")
+                self._write_initial_commit(repo)
                 logger.info("Created notes repository at %s", path)
             else:
                 try:
@@ -174,6 +180,26 @@ class NotesRepository:
                     raise RuntimeError(f"notes repository must be a bare repository: {path}")
             self._repo = repo
             return repo
+
+    def _write_initial_commit(self, repo: Repo) -> None:
+        """作ったばかりのリポジトリへ、ルートの `.gitignore` だけを持つ初期コミットを作る。
+
+        `_commit_sync` は `_open` を呼ぶため、ここ（`_open_lock` の中）からは使えない。
+        """
+        store = repo.object_store
+        blob = Blob.from_string(INITIAL_GITIGNORE.encode("utf-8"))
+        store.add_object(blob)
+        tree_id = commit_tree(store, [(GITIGNORE_PATH.encode("utf-8"), blob.id, FILE_MODE)])
+        commit = Commit()
+        commit.tree = tree_id
+        commit.parents = []
+        commit.author = commit.committer = COMMITTER
+        commit.author_time = commit.commit_time = int(self._now())
+        commit.author_timezone = commit.commit_timezone = 0
+        commit.encoding = b"UTF-8"
+        commit.message = f"create: {GITIGNORE_PATH}".encode("utf-8")
+        store.add_object(commit)
+        repo.refs[BRANCH_REF] = commit.id
 
     # --- 索引 -------------------------------------------------------------
 

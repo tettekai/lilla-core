@@ -14,6 +14,7 @@
 
 ### Changed
 
+- notes のリポジトリを新規作成するとき、OS が作る不要ファイル（`.DS_Store`・`Thumbs.db`・`desktop.ini`）を無視するルートの `.gitignore` を初期コミットとして入れるようにした（#390）。作ったばかりのリポジトリの `main` は空ではなくなり、一覧に `.gitignore` が出る。既存のリポジトリには足さないため、必要なら clone して手で追加し push する。Git の push に限り、ルートの `.gitignore` の追加・変更・削除を許すようにした（UTF-8・`max_content_chars`・NFC などのほかの検査はかかる）。`.gitattributes` などほかのルート直下のファイルと、LLM ツール・ダッシュボード・保存先 `notes` からのルートの `.gitignore` への書き込みは今までどおり拒否する。説明は `docs/ja/notes.md`
 - `notify_warning()`（notes の大量削除の通知・FrontMatter の `lilla-` キーの変更の警告など）の送信先を、エラー通知チャンネル（`discord.error_channel_id`）からお知らせチャンネル（`discord.info_channel_id`）へ変えた（#405）。ログのレベルは WARNING のまま。`info_channel_id` が未設定なら Discord へは出さないため、エラー通知チャンネルだけを設定しているホストでは、これまで Discord に届いていた WARNING が届かなくなる。引き続き受け取るには `info_channel_id` を設定すること。`notify_error()` の送信先は変えていない
 - notes の申告されたファイル（`Extension.notes_watched_paths()`）の変更の通知を、WARNING（`notify_warning`）から INFO（`notify_info`）に変えた（#405）。送信先はお知らせチャンネルで、`.patch` の添付は今までどおり。説明は `docs/ja/notes.md`
 

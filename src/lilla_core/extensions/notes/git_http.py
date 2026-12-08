@@ -37,7 +37,7 @@ from lilla_core.core.extension import HttpRoute
 
 from .errors import NotesPathError
 from .paths import check_writable_path, normalize_path
-from .repository import BRANCH_REF
+from .repository import BRANCH_REF, GITIGNORE_PATH
 
 if TYPE_CHECKING:
     from lilla_core.extensions.notes import NotesConfig
@@ -167,7 +167,9 @@ def _check_entry(
     try:
         if normalize_path(path) != path:
             return f"path must be NFC-normalized: {path}"
-        check_writable_path(path)
+        # ルートの `.gitignore` だけは push で置ける（LLM ツールなどの書き込みは今までどおり拒否）。
+        if path != GITIGNORE_PATH:
+            check_writable_path(path)
     except NotesPathError:
         return f"path is not writable: {path} (allowed: {_allowed_dirs()})"
     if mode not in _FILE_MODES:

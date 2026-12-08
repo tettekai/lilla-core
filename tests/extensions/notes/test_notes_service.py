@@ -105,7 +105,9 @@ class TestListAndExists:
             await service.write_note(path, "x", "create")
 
         top = await service.list_entries("")
-        assert [(e.path, e.type) for e in top] == [("journal", "dir"), ("user", "dir")]
+        assert [(e.path, e.type) for e in top] == [
+            (".gitignore", "file"), ("journal", "dir"), ("user", "dir"),
+        ]
         user = await service.list_entries("user")
         assert [(e.path, e.type) for e in user] == [
             ("user/a.md", "file"), ("user/b.md", "file"),
@@ -118,9 +120,9 @@ class TestListAndExists:
         assert journal[0].modified_time is not None
         assert journal[1].size == 1
 
-    async def test_list_empty_top(self, notes_repo) -> None:
-        """最上位は空でも成功する。"""
-        assert await service.list_entries("") == []
+    async def test_list_new_top(self, notes_repo) -> None:
+        """作ったばかりのリポジトリの最上位はルートの `.gitignore` だけ。"""
+        assert [(e.path, e.type) for e in await service.list_entries("")] == [(".gitignore", "file")]
 
     async def test_list_missing_or_file(self, notes_repo) -> None:
         """無いディレクトリは不在、ファイルはパスの誤り。"""
@@ -142,7 +144,9 @@ class TestListAndExists:
         """すべてのファイルをパス順に返す。"""
         for path in ("user/b/c.md", "user/a.md"):
             await service.write_note(path, "x", "create")
-        assert [e.path for e in await service.list_all()] == ["user/a.md", "user/b/c.md"]
+        assert [e.path for e in await service.list_all()] == [
+            ".gitignore", "user/a.md", "user/b/c.md",
+        ]
 
 
 class TestSearch:
@@ -208,13 +212,19 @@ class TestDeleteAndRestore:
 class TestWritableTopLevel:
     """ルート直下と許可されていないトップレベルへの書き込みの拒否。"""
 
-    @pytest.mark.parametrize("path", ["a.md", "other/a.md", "Journal/a.md", "journal", "user"])
+    @pytest.mark.parametrize(
+        "path",
+        ["a.md", ".gitignore", ".gitattributes", "other/a.md", "Journal/a.md", "journal", "user"],
+    )
     async def test_rejects_outside_allowed_dirs(self, notes_repo, path) -> None:
-        """ルート直下のファイル・許可リスト外のトップレベルへは、どの mode でも書けない。"""
+        """ルート直下のファイル（`.gitignore` を含む）・許可リスト外のトップレベルへは、どの mode でも書けない。"""
+        from lilla_core.extensions.notes.repository import INITIAL_GITIGNORE
+
         for mode in ("create", "overwrite", "append"):
             with pytest.raises(FileStoragePathError, match="user/、journal/"):
                 await service.write_note(path, "x", mode)
-        assert await service.list_entries("") == []
+        assert [e.path for e in await service.list_entries("")] == [".gitignore"]
+        assert (await service.read_note(".gitignore")).content == INITIAL_GITIGNORE
 
     @pytest.mark.parametrize("path", ["journal/2026-11-08.md", "user/a.md", "user/x/y/z.md"])
     async def test_allows_allowed_dirs(self, notes_repo, path) -> None:
@@ -228,7 +238,7 @@ class TestWritableTopLevel:
         """ルート直下の既存ファイルは読め、一覧・検索に出て、削除できるが、上書き・復元はできない。"""
         await notes_repo.commit({"old.md": "legacy"}, "create: old.md")
         assert (await service.read_note("old.md")).content == "legacy"
-        assert [e.path for e in await service.list_entries("")] == ["old.md"]
+        assert [e.path for e in await service.list_entries("")] == [".gitignore", "old.md"]
         assert [m.path for m in (await service.search("", "legacy"))[0]] == ["old.md"]
         with pytest.raises(FileStoragePathError):
             await service.write_note("old.md", "new", "overwrite")
@@ -288,7 +298,7 @@ class TestNotesStorage:
         assert (result.path, result.created) == ("journal/2026-11-08.md", True)
         assert await storage.read("journal/2026-11-08.md") == "本文"
         entries = await storage.list("")
-        assert [(e.path, e.type) for e in entries] == [("journal", "dir")]
+        assert [(e.path, e.type) for e in entries] == [(".gitignore", "file"), ("journal", "dir")]
         assert await storage.exists("journal/2026-11-08.md") is True
 
     async def test_errors_are_file_storage_errors(self, notes_repo) -> None:
@@ -298,6 +308,8 @@ class TestNotesStorage:
             await storage.read("../x")
         with pytest.raises(FileStorageNotFoundError):
             await storage.read("none.md")
+        with pytest.raises(FileStoragePathError):
+            await storage.write(".gitignore", "x", mode="overwrite")
 
 
 class TestLargeDeletionAlert:
