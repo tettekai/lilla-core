@@ -1,6 +1,7 @@
 """`lilla_core.core.extension` の `Extension` とロード・参照 API のテスト。"""
 from __future__ import annotations
 
+import importlib
 import inspect
 import logging
 import sys
@@ -780,6 +781,14 @@ class TestLoadExtensionsComposesConfig:
 # ---------------------------------------------------------------------------
 
 
+def _builtin_extension_names() -> list[str]:
+    """`BUILTIN_EXTENSION_MODULES` の各モジュールが export する拡張の名前を並び順で返す。"""
+    return [
+        importlib.import_module(path).extension.name
+        for path in ext_module.BUILTIN_EXTENSION_MODULES
+    ]
+
+
 class TestBuiltinExtensions:
     """標準機能の拡張（`notes` / `memory`）は `LILLA_EXTENSIONS` によらず常に読み込まれる。"""
 
@@ -794,7 +803,7 @@ class TestBuiltinExtensions:
         """空でも notes と memory が読み込まれ、保存先・画面・設定が有効になる。"""
         loaded = ext_module.load_extensions("")
 
-        assert [e.name for e in loaded] == ["notes", "memory"]
+        assert [e.name for e in loaded] == _builtin_extension_names()
         assert ext_module.get_file_storage("notes") is not None
         assert [p.name for p in ext_module.get_dashboard_pages()] == ["notes"]
         assert len(ext_module.get_startup_repos()) == 1
@@ -811,7 +820,7 @@ class TestBuiltinExtensions:
 
         loaded = ext_module.load_extensions("pack_a")
 
-        assert [e.name for e in loaded] == ["notes", "memory", "a"]
+        assert [e.name for e in loaded] == [*_builtin_extension_names(), "a"]
 
     @pytest.mark.parametrize(
         "entry", ["notes", "lilla_core.extensions.notes", "memory", "lilla_core.extensions.memory"]
@@ -825,7 +834,7 @@ class TestBuiltinExtensions:
         with caplog.at_level(logging.WARNING, logger=ext_module.__name__):
             loaded = ext_module.load_extensions(f"pack_a,{entry}")
 
-        assert [e.name for e in loaded] == ["notes", "memory", "a"]
+        assert [e.name for e in loaded] == [*_builtin_extension_names(), "a"]
         assert any(
             "built-in feature" in r.getMessage() and entry in r.getMessage()
             for r in caplog.records
