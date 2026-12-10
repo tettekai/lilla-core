@@ -10,12 +10,14 @@
 
 ## 有効化
 
-```bash
-export LILLA_EXTENSIONS=diary
-# フルパスでも同じ: export LILLA_EXTENSIONS=lilla_core.extensions.diary
+`lilla.yaml` の `extension_modules` に並べます。
+
+```yaml
+extension_modules:
+  - diary  # フルパスでも同じ: lilla_core.extensions.diary
 ```
 
-他の拡張と並べる場合も順序の制約はありません。notes は標準機能で常に読み込まれるため、
+他の拡張と並べる場合も順番は問いません。notes は標準機能で常に読み込まれるため、
 清書のために notes を並べる必要はありません。
 
 ツール YAML とタスク YAML は拡張に同梱しているので、`${CONFIG_ROOT}/tools` に置かなくても
@@ -112,7 +114,7 @@ moodscore: <<moodscore>>
   - 保存済みのパスが上の規則に合わないときは、設定の読み込みが「保存値が不正」のエラーになります
     （既定へ黙って置き換えません）。
 - notes に書けるのは、ロード済みの拡張が宣言したディレクトリの下だけです。`diary` を
-  `LILLA_EXTENSIONS` から外すと、notes の書ける場所から `diary/` も消えます。
+  `extension_modules` から外すと、notes の書ける場所から `diary/` も消えます。
 - 時刻はダッシュボードの 設定画面の `tasks.task_write_diary`、送り先は
   `${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml`（`target` だけを書く）で変えます。
 

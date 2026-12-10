@@ -23,7 +23,7 @@ def _imported_modules(path: Path) -> set[str]:
 
 
 class TestCoreDoesNotDependOnExtensionPack:
-    """コア本体は公式拡張パックを import しない（`LILLA_EXTENSIONS` 未指定なら載らない）。"""
+    """コア本体は公式拡張パックを import しない（`extension_modules` に書かなければ載らない）。"""
 
     def test_no_core_module_imports_the_extension_pack(self) -> None:
         """`lilla_core/extensions/` の外のモジュールは `lilla_core.extensions` を参照しない。"""

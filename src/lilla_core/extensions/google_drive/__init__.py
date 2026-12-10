@@ -1,8 +1,8 @@
 """Google Drive / Google Sheets の設定・クライアント・LLM ツールをまとめた拡張（公式拡張パックの 1 つ）。
 
-`LILLA_EXTENSIONS` には `lilla_core.extensions.google_drive` として、
-`lilla_core.extensions.google_oauth`（`GoogleOAuthClient` の提供元）より後に並べて
-読み込む。OAuth2 のトークン処理と `extensions.google_oauth` は `google-oauth` 拡張の
+lilla.yaml の `extension_modules` に `lilla_core.extensions.google_drive` と
+`lilla_core.extensions.google_oauth`（`GoogleOAuthClient` の提供元）を並べて読み込む
+（コアが `requires` を見て `google-oauth` を先にロードする）。OAuth2 のトークン処理と `extensions.google_oauth` は `google-oauth` 拡張の
 担当で、この拡張が申告するのは Drive 固有の `extensions.google_drive`
 （アクセスを許すフォルダのホワイトリストと書き込みスコープ。節名はコアが `name` から導く）だけになる。
 
@@ -84,8 +84,8 @@ class GoogleDriveExtension(Extension):
 
     #: Drive クライアント（`client.py`）は `google-oauth` 拡張の
     #: `GoogleOAuthClient` を継承し、その `from_config()` が
-    #: `cfg.extensions.google_oauth` を読む。その拡張がロード済みで、かつ
-    #: `LILLA_EXTENSIONS` で自分より前に並んでいることをコアに検証させる。
+    #: `cfg.extensions.google_oauth` を読む。コアにその拡張を先にロードさせる
+    #: （ロードされていなければ起動時に落ちる）。
     requires = ("google-oauth",)
 
     def display_name(self) -> str:

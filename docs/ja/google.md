@@ -1,8 +1,8 @@
 # Google OAuth / Calendar / Drive（公式拡張パック）
 
 コアには公式拡張パックとして、Google OAuth2・Google Calendar・Google Drive / Sheets の拡張を同梱しています。
-どれも外部の拡張と同じ `Extension` 契約だけで書かれており、`LILLA_EXTENSIONS` に
-import パスを並べたときだけ読み込まれます。並べなければ今までどおりコア単体で起動します
+どれも外部の拡張と同じ `Extension` 契約だけで書かれており、`lilla.yaml` の
+`extension_modules` に import パスを並べたときだけ読み込まれます。並べなければ今までどおりコア単体で起動します
 （別パッケージや extras は不要です）。
 
 | import パス | `name` | 役割 |
@@ -13,12 +13,16 @@ import パスを並べたときだけ読み込まれます。並べなければ�
 
 ## 有効化
 
-`google_oauth` を、それを `requires` する拡張より **前** に並べます（順序違反は起動時に
-落ちます。コアは並べ替えません）。
+`lilla.yaml` の `extension_modules` に、使う拡張と `google_oauth` を並べます。
+`google_calendar` / `google_drive` は `google_oauth` を `requires` しているため、コアが
+`google_oauth` を先にロードします（書く順番は問いません。`google_oauth` が無ければ起動時に落ちます）。
+秘匿情報の `GOOGLE_CLIENT_SECRET` は今までどおり `.env` か環境変数に書きます。
 
-```bash
-export LILLA_EXTENSIONS=google_oauth,google_calendar,google_drive
-export GOOGLE_CLIENT_SECRET=...
+```yaml
+extension_modules:
+  - google_oauth
+  - google_calendar
+  - google_drive
 ```
 
 使わない拡張は並べなくて構いません（Drive だけなら `google_oauth,google_drive`）。
@@ -26,8 +30,11 @@ export GOOGLE_CLIENT_SECRET=...
 公式拡張パックはモジュール名（`google_oauth` / `google_calendar` / `google_drive`）だけの短縮記法で
 指定できます。上は次と同じ意味です（フルパスの指定は今までどおり使えます）。
 
-```bash
-export LILLA_EXTENSIONS=lilla_core.extensions.google_oauth,lilla_core.extensions.google_calendar,lilla_core.extensions.google_drive
+```yaml
+extension_modules:
+  - lilla_core.extensions.google_oauth
+  - lilla_core.extensions.google_calendar
+  - lilla_core.extensions.google_drive
 ```
 
 短縮記法が効くのは `.` を含まない名前だけです。`.` を含む書き方（第三者パックや、

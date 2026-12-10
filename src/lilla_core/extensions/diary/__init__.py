@@ -1,8 +1,8 @@
 """日記（日記ドラフト）の設定・リポジトリ・LLM ツール・会話向けの説明をまとめた拡張。
 
 認可も他拡張も必要としない独立した拡張（`files` と同じ）のため
-`requires` を持たない（`LILLA_EXTENSIONS` 内のどこに置いてもよい）。誰からも
-`requires` されていないため、日記を使わない構成では `LILLA_EXTENSIONS` から外してよい
+`requires` を持たない。誰からも `requires` されていないため、日記を使わない構成では
+lilla.yaml の `extension_modules` から外してよい
 （そのときは lilla.yaml に `extensions.diary` を書いていれば一緒に消す）。
 
 この拡張が持つもの:

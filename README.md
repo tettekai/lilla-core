@@ -36,9 +36,21 @@ it and how to set up the bot on the Discord side.
 
 ## Extensions
 
-List module import paths, comma-separated, in the `LILLA_EXTENSIONS` environment variable
-and they are loaded as extensions at startup. Leave it unset and the core runs on its own
-as a Discord bot.
+List module import paths under the top-level `extension_modules` key in `lilla.yaml` and
+they are loaded as extensions at startup. The core decides the load order from each
+extension's `requires` (the extensions it depends on), so the order you write them in does
+not matter. Leave it unset and the core runs on its own as a Discord bot.
+
+```yaml
+extension_modules:
+  - google_oauth
+  - google_calendar
+  - diary
+```
+
+The former `LILLA_EXTENSIONS` environment variable has been removed. Startup fails if it is
+still set, so move a value such as `LILLA_EXTENSIONS=google_oauth,google_calendar,diary` into
+`lilla.yaml` in the form above.
 
 An extension subclasses `lilla_core.core.extension.Extension`, overrides only the methods
 it needs, and exposes itself from its module as `extension = MyExtension()`.
@@ -47,10 +59,10 @@ Google OAuth (`lilla_core.extensions.google_oauth`), Google Calendar
 (`lilla_core.extensions.google_calendar`), Google Drive / Sheets
 (`lilla_core.extensions.google_drive`), and local file read / write (`lilla_core.extensions.files`)
 ship with the core as an official extension pack. Each is
-loaded only when listed in `LILLA_EXTENSIONS`.
+loaded only when listed in `extension_modules`.
 
 The Git-backed notes store (`notes`) is a built-in feature and is always enabled, without
-listing it in `LILLA_EXTENSIONS` (LLM tools, the dashboard "Notes" page, and the `notes` storage).
+listing it in `extension_modules` (LLM tools, the dashboard "Notes" page, and the `notes` storage).
 
 ## Optional decision helper (Jev)
 

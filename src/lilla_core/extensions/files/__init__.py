@@ -1,6 +1,6 @@
 """ローカルのファイルシステム上のテキストファイルを読み書きする拡張（公式拡張パックの 1 つ）。
 
-`LILLA_EXTENSIONS` には `lilla_core.extensions.files`（短縮記法では `files`）として並べる。
+lilla.yaml の `extension_modules` に `lilla_core.extensions.files`（短縮記法では `files`）として並べる。
 他の拡張には依存しない。
 
 この拡張が持つもの:

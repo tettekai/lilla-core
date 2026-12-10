@@ -21,8 +21,8 @@ from lilla_core.core.extension import (
     run_setup_hooks,
 )
 
-# 環境変数 `LILLA_EXTENSIONS`（カンマ区切りの import パス）が指す拡張モジュールを
-# 読み込む。未設定・空なら 0 個で、拡張を持たないコア単体起動になる。import や
+# lilla.yaml の `extension_modules`（import パスのリスト）が指す拡張モジュールを
+# `requires` の順に並べ替えて読み込む。未設定・空なら標準機能だけのコア単体起動になる。import や
 # 検証に失敗した場合はここで例外が伝播し、起動が失敗する（fail-fast）。
 # あわせて拡張が申告した YAML セクション・秘匿フィールドを `AppConfig` へ合成し、
 # プロセスの設定インスタンスとして据える。以降の `get_config()` がその結果を返すため、

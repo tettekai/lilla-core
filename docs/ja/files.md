@@ -11,12 +11,14 @@
 
 ## 有効化
 
-```bash
-export LILLA_EXTENSIONS=files
-# フルパスでも同じ: export LILLA_EXTENSIONS=lilla_core.extensions.files
+`lilla.yaml` の `extension_modules` に並べます。
+
+```yaml
+extension_modules:
+  - files  # フルパスでも同じ: lilla_core.extensions.files
 ```
 
-他の拡張と並べる場合も順序の制約はありません。
+他の拡張と並べる場合も順番は問いません。
 
 ## 設定
 

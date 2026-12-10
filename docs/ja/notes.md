@@ -1,7 +1,7 @@
 # ノート置き場（標準機能）
 
 ノート置き場（`notes`）は、設定なしで使えるテキストの置き場所です。lilla-core の **標準機能** で、
-`LILLA_EXTENSIONS` に並べなくても常に有効です。中身はディスク上の bare Git リポジトリに置いた
+lilla.yaml の `extension_modules` に並べなくても常に有効です。中身はディスク上の bare Git リポジトリに置いた
 「パス + 本文」のファイル群で、1 回の書き込みが 1 コミットになります（作成・更新日時はコミットの
 時刻から決めます）。次の 4 通りで使います。
 
@@ -60,14 +60,14 @@ Git 版は移行の仕組みを持たず、これらのコレクションは読�
 
 ### 以前の構成からの移行
 
-以前は `LILLA_EXTENSIONS` に `notes`（または `lilla_core.extensions.notes`）を並べて有効にしていました。
-残っていても起動は失敗せず、二重には読み込みません。その項目を読み飛ばし、次の警告を出します。
+以前は拡張の一覧に `notes`（または `lilla_core.extensions.notes`）を並べて有効にしていました。
+`extension_modules` に書いてあっても起動は失敗せず、二重には読み込みません。その項目を読み飛ばし、次の警告を出します。
 
 ```text
-Extension module 'notes' is now a built-in feature and is always loaded; skipping it. Remove it from LILLA_EXTENSIONS.
+Extension module 'notes' is now a built-in feature and is always loaded; skipping it. Remove it from extension_modules in lilla.yaml.
 ```
 
-警告が出たら `LILLA_EXTENSIONS` から notes を外してください。設定（`extensions.notes`）は
+警告が出たら `extension_modules` から notes を外してください。設定（`extensions.notes`）は
 そのまま使えます。
 
 ## 設定
