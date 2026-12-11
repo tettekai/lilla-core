@@ -18,9 +18,10 @@
 
 ## 有効化
 
-`${CONFIG_ROOT}/extensions/notes/` に `extension.yaml` を置きます。同梱の雛形をコピーするのが
-簡単です（[拡張の読み込み](extensions.md#拡張の読み込み)）。項目はすべて既定値があるので、空の
-`extension.yaml` でも動きます。
+notes はビルトイン拡張で、何も置かなくても常に読み込まれます（無効にはできません）。
+設定を既定値から変えるときだけ、`${CONFIG_ROOT}/extensions/notes/extension.yaml` を置いて `config:` に
+書きます。同梱の雛形をコピーするのが簡単です（[拡張の読み込み](extensions.md#拡張の読み込み)）。
+`extension.yaml` に `enabled: false` や `module` を書くと起動時に落ちます。
 
 ```bash
 LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
@@ -34,9 +35,8 @@ cp -r "$LILLA_CORE/extensions/notes/config_template" "$CONFIG_ROOT/extensions/no
 足しません）。MongoDB は使いません。保存先
 `get_file_storage("notes")` とダッシュボードの「ノート」画面も使えるようになります。
 
-notes を置かない構成もあり得るため、notes を使う拡張は `requires = ("notes",)` で依存を宣言するか
-（[`memory`](memory.md) がそうしています）、`get_file_storage("notes")` が見つからないときの扱いを
-決めておきます（[`diary`](diary.md) の清書は、notes が無ければエラー通知を出して書きません）。
+notes は常に読み込まれるため、ほかの拡張は保存先 `notes` があるものとして使えます。依存を明示したい
+拡張は `requires = ("notes",)` を宣言します（[`memory`](memory.md) がそうしています）。
 
 ### リポジトリの置き場所
 

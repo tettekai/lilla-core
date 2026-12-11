@@ -15,7 +15,7 @@ src/lilla_core/
 ├── api/                  # LLM クライアント（Ollama / OpenAI 互換）
 ├── repository/           # MongoDB へのデータ永続化
 ├── builtin_tools/        # コア組み込みツール（opt-in）
-├── extensions/           # 公式拡張パック（${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml を置いたときだけ有効）
+├── extensions/           # 公式拡張パック（${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml を置いたときだけ有効。ビルトインの notes / memory は常に有効）
 ├── tool_support/         # ツール実装向けの opt-in ヘルパー群
 └── testing/              # 拡張リポジトリ向けのテストヘルパー（opt-in）
 tests/                    # pytest による単体テスト
@@ -32,7 +32,7 @@ ${CONFIG_ROOT}/
 ├── tools/                # 利用者のツール YAML（llm_*.yaml / task_*.yaml）
 └── extensions/           # 読み込む拡張（ディレクトリ名 = 拡張の name）
     └── <拡張名>/
-        ├── extension.yaml  # 必須（module / enabled / config）
+        ├── extension.yaml  # 必須（module / enabled / config。ビルトインの notes / memory は任意で config だけ）
         └── tools/          # 拡張が同梱するツール YAML の上書き（任意）
 ```
 
