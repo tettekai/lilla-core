@@ -5,7 +5,7 @@
 見て読み込む。`extension.yaml` の `module` が import パスで、省略すると公式拡張パックの
 `lilla_core.extensions.<ディレクトリ名のハイフンをアンダースコアにしたもの>` を使う。
 各モジュールは `Extension` のインスタンスを `extension` 属性として 1 つだけ export する。
-ビルトイン拡張（`BUILTIN_EXTENSIONS`＝`notes` / `memory`）だけは例外で、ディレクトリが無くても常に読み込む。
+ビルトイン拡張（`BUILTIN_EXTENSIONS`）だけは例外で、ディレクトリが無くても常に読み込む。
 ディレクトリが 1 つも無ければ、コアとビルトイン拡張だけで起動する。
 以前の環境変数 `LILLA_EXTENSIONS` と、`lilla.yaml` の `extension_modules` /
 トップレベルの `extensions:` は廃止し、残っていたら起動時に落とす。

@@ -3,7 +3,7 @@
 ここに置く拡張は外部の拡張と同じ `Extension` 契約だけで書かれており、コア本体から
 import されることはない。有効化は利用者が `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を
 置いたときだけで（公式拡張は `module` を省略でき、`lilla_core.extensions.<名前>` を読む）、
-1 つも置かなければコアとビルトイン拡張（`notes` / `memory`。常に読み込む）だけで起動する。各拡張の `config_template/` に extension.yaml の雛形を同梱している。
+1 つも置かなければコアとビルトイン拡張（`core/extension.py` の `BUILTIN_EXTENSIONS`。常に読み込む）だけで起動する。各拡張の `config_template/` に extension.yaml の雛形を同梱している。
 
 - `google_oauth`（`name = "google-oauth"`）: Google OAuth2 のトークン処理・認可フロー・
   コールバック。他の Google API 拡張が継承する `GoogleOAuthClient` を提供する

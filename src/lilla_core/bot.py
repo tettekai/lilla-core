@@ -22,7 +22,7 @@ from lilla_core.core.extension import (
 )
 
 # `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` の拡張を `requires` の順に
-# 並べ替えて読み込む（ビルトイン拡張 notes / memory はディレクトリが無くても常に読み込む）。import や
+# 並べ替えて読み込む（ビルトイン拡張はディレクトリが無くても常に読み込む）。import や
 # 検証に失敗した場合はここで例外が伝播し、起動が失敗する（fail-fast）。
 # あわせて拡張が申告した YAML セクション・秘匿フィールドを `AppConfig` へ合成し、
 # プロセスの設定インスタンスとして据える。以降の `get_config()` がその結果を返すため、
