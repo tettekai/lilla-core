@@ -9,7 +9,7 @@
 
 | | 置き場 | 編集 | 反映 |
 |---|---|---|---|
-| `config_model()` | `lilla.yaml` の `extensions.<節名>`（[設定の合成](extension-config.md)） | ファイル | 起動時 |
+| `config_model()` | `extension.yaml` の `config`（[設定の合成](extension-config.md)） | ファイル | 起動時 |
 | `settings_model()`（このページ） | MongoDB の `extension_settings`（設定の **本体**） | ダッシュボード | 次の処理から |
 | `extension_overrides` | MongoDB（`default_prompt()` と同梱タスクの既定への **上書き**） | ダッシュボード | [プロンプト](extension-prompt.md) / [タスク](extension-task-override.md) |
 
@@ -56,7 +56,7 @@ class DiaryExtension(Extension):
   未設定を表すときは `str | None = None` のように `None` を既定にします。
 - 既定値の無い項目がある・既定値がモデルの検証を通らない（宣言ミス）場合は、ロード時に落ちます。
 - `config_model()` と同じ名前の項目を持つと、担当の二重宣言としてロード時に落ちます。
-- `settings_model()` の項目を `lilla.yaml` の `extensions.<節名>` に書くと、移行先
+- `settings_model()` の項目を `extension.yaml` の `config` に書くと、移行先
   （ダッシュボードの 設定画面）を示して起動時に落ちます。YAML の値を黙って捨てたり
   使ったりしません。
 - 画面の入力欄は項目の型から決まります。今対応しているのは文字列（`multiline` で複数行）・

@@ -1,8 +1,7 @@
 """Google OAuth2 の認可・トークン処理だけを受け持つ拡張（公式拡張パックの 1 つ）。
 
-lilla.yaml の `extension_modules` に `lilla_core.extensions.google_oauth` として並べて
-読み込む。それを `requires` する拡張（`lilla_core.extensions.google_calendar` など）より先に
-ロードされるよう、コアが並べ替える（書く順番は問わない）。
+`${CONFIG_ROOT}/extensions/google-oauth/extension.yaml` を置いて読み込む。それを `requires` する
+拡張（`google-calendar` など）より先にロードされるよう、コアが並べ替える。
 Google API を呼ぶ各クライアントはこの拡張が提供する `GoogleOAuthClient`
 （`lilla_core.extensions.google_oauth.client`）を継承し、スコープと `CREDENTIAL_TYPE`
 だけを自分で持つ。どの Google API を使うかはこの拡張の関心事ではないため、
@@ -33,7 +32,7 @@ from lilla_core.core.extension import DashboardRoute, Extension
 
 
 class GoogleConfig(BaseModel):
-    """lilla.yaml の `extensions.google_oauth` セクション（OAuth2 クライアントの設定）。
+    """extension.yaml の `config`（`cfg.extensions.google_oauth`）（OAuth2 クライアントの設定）。
 
     Google API の各拡張は同じ Google Cloud のクライアントを共有するため、ここは
     API ごとに分けず 1 つだけ持つ（MongoDB 側の認証情報は `CREDENTIAL_TYPE` ごとに
@@ -44,7 +43,7 @@ class GoogleConfig(BaseModel):
     client_id: str | None = None
     #: Google Cloud の「承認済みのリダイレクト URI」と一致させる値。既定はダッシュボード
     #: （`dashboard.port`）に載る公開ルートを指す。ホストとポートは運用に合わせて
-    #: `lilla.yaml` で上書きする。
+    #: `extension.yaml` の `config` で上書きする。
     redirect_uri: str = "http://localhost:8765/oauth/google-oauth/callback"
 
 
@@ -68,6 +67,10 @@ class GoogleOAuthExtension(Extension):
     def locale_dirs(self) -> list[Path]:
         """認可完了時にブラウザへ返す文言のカタログ（`locales/`）を返す。"""
         return [Path(__file__).resolve().parent / "locales"]
+
+    def config_template_dir(self) -> Path:
+        """`${CONFIG_ROOT}/extensions/<拡張名>/` の雛形（このパッケージの `config_template/`）を返す。"""
+        return Path(__file__).resolve().parent / "config_template"
 
     def dashboard_public_routes(self) -> list[DashboardRoute]:
         """認可コードフローの戻り先を、認証の外側に載せる公開ルートとして申告する。

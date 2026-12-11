@@ -1,0 +1,11 @@
+# google-drive 拡張の設定（${CONFIG_ROOT}/extensions/google-drive/extension.yaml）。
+# google-oauth 拡張も置く必要がある。両方のフォルダが空ならすべてのアクセスを断る。
+config:
+  # 読み取りだけを許すフォルダの ID
+  read_only_folders: []
+  # 読み取りと書き込みを許すフォルダの ID
+  writable_folders: []
+  # 書き込みのスコープ（file: この拡張が作ったファイルだけ / full: 既存のファイルも）
+  write_scope: file
+  # 本文・セルの値を LLM へ返すときの上限（文字数）
+  max_read_chars: 100000

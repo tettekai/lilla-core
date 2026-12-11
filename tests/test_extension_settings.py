@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from lilla_core.services import extension_settings as svc
 from lilla_core.services.extension_settings import (
@@ -17,7 +17,8 @@ from lilla_core.services.extension_settings import (
     SettingsUnavailableError,
     SettingsValidationError,
 )
-from lilla_core.testing import use_extensions as compose_with, write_minimal_lilla_yaml
+from lilla_core.testing import use_extensions as compose_with
+from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
 
 class DiaryYamlConfigBase(BaseModel):
@@ -210,34 +211,32 @@ class TestWidgetDeclaration:
 
 
 class TestYamlRejection:
-    """`lilla.yaml` に残った画面管理の項目。"""
+    """`extension.yaml` の `config` に残った画面管理の項目。"""
 
     def test_dashboard_item_in_yaml_names_the_migration_target(self, make_extension, tmp_path) -> None:
-        """画面管理の項目を YAML に書くと、移行先（ダッシュボード）を示して起動時に落ちる。"""
-        write_minimal_lilla_yaml(
-            tmp_path,
-            extra={"extensions": {"diary": {"note": "ok", "template": "file:diary.md"}}},
-        )
+        """画面管理の項目を `config` に書くと、移行先（ダッシュボード）を示して起動時に落ちる。"""
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(tmp_path, "diary", {"note": "ok", "template": "file:diary.md"})
         ext = make_extension("diary", settings_model=DiarySettings, config_model=DiaryYamlConfig)
 
-        with pytest.raises(ValidationError, match=r"dashboard.*extensions\.diary\.template"):
+        with pytest.raises(ValueError, match=r"dashboard.*config\.template"):
             with compose_with(ext, config_root=tmp_path):
                 pass
 
     def test_without_config_model_still_names_the_migration_target(self, make_extension, tmp_path) -> None:
-        """YAML の節を持たない拡張でも、未知キーではなく移行先を示して落ちる。"""
-        write_minimal_lilla_yaml(
-            tmp_path, extra={"extensions": {"diary": {"day_rollover": "04:00"}}}
-        )
+        """`config` を持たない拡張でも、`config` を書けないではなく移行先を示して落ちる。"""
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(tmp_path, "diary", {"day_rollover": "04:00"})
         ext = make_extension("diary", settings_model=DiarySettings)
 
-        with pytest.raises(ValidationError, match=r"extensions\.diary\.day_rollover"):
+        with pytest.raises(ValueError, match=r"dashboard.*config\.day_rollover"):
             with compose_with(ext, config_root=tmp_path):
                 pass
 
     def test_yaml_items_still_work(self, make_extension, tmp_path) -> None:
-        """YAML 担当の項目はそのまま読める（画面管理の項目が無ければ回帰しない）。"""
-        write_minimal_lilla_yaml(tmp_path, extra={"extensions": {"diary": {"note": "hello"}}})
+        """`config` 担当の項目はそのまま読める（画面管理の項目が無ければ回帰しない）。"""
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(tmp_path, "diary", {"note": "hello"})
         ext = make_extension("diary", settings_model=DiarySettings, config_model=DiaryYamlConfig)
 
         with compose_with(ext, config_root=tmp_path) as cfg:

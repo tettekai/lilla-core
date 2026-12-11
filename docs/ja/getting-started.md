@@ -64,44 +64,71 @@ OS 環境変数が `.env` より優先されます。
 
 ## 拡張を読み込んで起動する
 
-拡張を読み込んで起動する場合は、`lilla.yaml` のトップレベル `extension_modules` に
-モジュールの import パスを 1 行に 1 つずつ並べてください（未指定・空ならコア単体で起動します）。
-ロード順はコアが各拡張の `requires`（依存する拡張）を見て決めるため、書く順番は問いません
-（依存関係で前後が決まらないものは書いた順です）。
+拡張は、`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を置いたものだけが読み込まれます
+（1 つも置かなければ、コアとビルトイン拡張だけで起動します）。ノート置き場（[`notes`](notes.md)）と
+メモリ（[`memory`](memory.md)）はビルトイン拡張で、ディレクトリを置かなくても常に読み込まれます
+（設定を変えるときだけ置きます）。ほかの公式拡張パックの拡張は、同梱の雛形をコピーして始められます。
+
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+mkdir -p "$CONFIG_ROOT/extensions"
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
+```
+
+自作の拡張は、`module` に import パスを書きます。
 
 ```yaml
-extension_modules:
-  - my_extension_package
-  - another_pack
+# ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
+module: my_extension_package
 ```
 
 ```bash
 python -m lilla_core.bot
 ```
 
-### 環境変数 `LILLA_EXTENSIONS` からの移行
+ロード順はコアが各拡張の `requires`（依存する拡張）を見て決めます（依存関係で前後が
+決まらないものは名前の昇順）。`extension.yaml` の書き方は
+[拡張の基本](extensions.md#拡張の読み込み) を参照してください。
 
-以前は環境変数 `LILLA_EXTENSIONS` にカンマ区切りで書いていましたが、廃止しました。
-環境変数か `.env` に残っていると（値が空でも）、`extension_modules` へ移すよう案内するエラーで
-起動を止めます。次のように書き換え、`LILLA_EXTENSIONS` は消してください。
+### `extension_modules` / `extensions:` からの移行
 
-```bash
-# 変更前（.env または環境変数）
-LILLA_EXTENSIONS=google_oauth,google_calendar,diary
+`lilla.yaml` の `extension_modules`（拡張の一覧）とトップレベルの `extensions:`（拡張の設定）は
+廃止しました。どちらかが残っていると、移行先を示すエラーで起動を止めます。以前の環境変数
+`LILLA_EXTENSIONS` も、残っていれば同じく起動を止めます。
+
+```yaml
+# 変更前（lilla.yaml）
+extension_modules:
+  - google_oauth
+  - my_extension_package
+extensions:
+  google_oauth:
+    client_id: xxx
+  notes:
+    repo_path: /app/data/notes.git
 ```
 
 ```yaml
-# 変更後（lilla.yaml）
-extension_modules:
-  - google_oauth
-  - google_calendar
-  - diary
+# 変更後: ${CONFIG_ROOT}/extensions/google-oauth/extension.yaml
+config:
+  client_id: xxx
 ```
 
-拡張の書き方は [拡張の基本](extensions.md) を参照してください。公式拡張パック
-（`lilla_core.extensions` 配下）はモジュール名だけの短縮記法でも指定できます
-（[Google OAuth / Google Calendar](google.md#有効化)）。
-標準機能のノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）は `extension_modules` に書かなくても常に読み込まれます。
+```yaml
+# 変更後: ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
+module: my_extension_package
+```
+
+```yaml
+# 変更後: ${CONFIG_ROOT}/extensions/notes/extension.yaml
+config:
+  repo_path: /app/data/notes.git
+```
+
+- ディレクトリ名は拡張の `name` です（`google_oauth` ではなく `google-oauth`）
+- `notes` と `memory` はビルトイン拡張で、今も常に読み込まれます。設定を変えるときだけディレクトリを置きます
+- `${CONFIG_ROOT}/extensions/<拡張名>/tools/` に同梱ツールの上書きを置いていた場合は、
+  同じディレクトリに `extension.yaml` も置きます（無いと起動時に落ちます）
 
 ## テスト
 

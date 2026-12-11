@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from lilla_core.core.extension import Extension
 from lilla_core.testing import use_extensions as use_extensions_cm
-from lilla_core.testing import write_minimal_lilla_yaml
+from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 from lilla_core.testing.pytest_plugin import lilla_config_root, lilla_extensions
 
 
@@ -118,16 +118,20 @@ class TestWriteMinimalLillaYaml:
         path = write_minimal_lilla_yaml(
             tmp_path,
             extra={
-                "extensions": {"habits": {"channel": "habits-test"}},
                 "discord": {"error_channel_id": 1},
                 "ui": {"locale": "en"},
             },
         )
 
         written = yaml.safe_load(path.read_text(encoding="utf-8"))
-        assert written["extensions"] == {"habits": {"channel": "habits-test"}}
         assert written["discord"] == {"my_user_id": "123456789", "error_channel_id": 1}
         assert written["ui"] == {"timezone": "Asia/Tokyo", "locale": "en"}
+
+    @pytest.mark.parametrize("key", ["extensions", "extension_modules"])
+    def test_extra_rejects_removed_keys(self, tmp_path: Path, key: str) -> None:
+        """廃止した `extensions` / `extension_modules` は `extra` に書けない。"""
+        with pytest.raises(ValueError, match="write_extension_yaml"):
+            write_minimal_lilla_yaml(tmp_path, extra={key: {}})
 
     def test_written_yaml_loads_as_config(self, tmp_path: Path) -> None:
         """書き出した YAML だけで `AppConfig` が組み立てられる。"""
@@ -136,6 +140,32 @@ class TestWriteMinimalLillaYaml:
         with use_extensions_cm(config_root=tmp_path) as cfg:
             assert cfg.discord.my_user_id == "123456789"
             assert cfg.llm.default == "dummy"
+
+
+# ---------------------------------------------------------------------------
+# TestWriteExtensionYaml
+# ---------------------------------------------------------------------------
+
+
+class TestWriteExtensionYaml:
+    """`write_extension_yaml()` が `extensions/<name>/extension.yaml` を書くこと。"""
+
+    def test_writes_given_keys(self, tmp_path: Path) -> None:
+        """渡したキーだけを書く。"""
+        path = write_extension_yaml(
+            tmp_path, "my-pack", {"value": "x"}, module="pkg.mod", enabled=False
+        )
+
+        assert path == tmp_path / "extensions" / "my-pack" / "extension.yaml"
+        assert yaml.safe_load(path.read_text(encoding="utf-8")) == {
+            "module": "pkg.mod", "enabled": False, "config": {"value": "x"},
+        }
+
+    def test_writes_empty_file_without_keys(self, tmp_path: Path) -> None:
+        """何も渡さなければ空のファイル（すべて既定値）。"""
+        path = write_extension_yaml(tmp_path, "notes")
+
+        assert path.read_text(encoding="utf-8") == ""
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +184,14 @@ class TestUseExtensions:
             assert [e.name for e in extension_module().get_extensions()] == ["my-pack"]
             assert cfg.extensions.my_pack.value == "default"
             assert config_module().get_config() is cfg
+
+    def test_reads_config_from_extension_yaml(self, config_root: Path) -> None:
+        """`extensions/<name>/extension.yaml` の `config` を合成に使う。"""
+        write_extension_yaml(config_root, "my-pack", {"value": "from-yaml"})
+        ext = make_extension("my-pack", config_model=SampleSectionConfig)
+
+        with use_extensions_cm(ext, config_root=config_root) as cfg:
+            assert cfg.extensions.my_pack.value == "from-yaml"
 
     def test_env_field_is_composed(
         self, config_root: Path, monkeypatch: pytest.MonkeyPatch

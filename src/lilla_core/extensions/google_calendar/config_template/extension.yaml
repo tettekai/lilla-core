@@ -1,0 +1,7 @@
+# google-calendar 拡張の設定（${CONFIG_ROOT}/extensions/google-calendar/extension.yaml）。
+# google-oauth 拡張も置く必要がある。
+config:
+  # 予定の取得・作成の対象にするカレンダー（作成はここに書いたものだけに限る）
+  calendars:
+    - id: REPLACE_ME@group.calendar.google.com
+      friendly_name: main

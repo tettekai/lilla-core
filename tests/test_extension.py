@@ -102,6 +102,7 @@ class TestExtensionDefaults:
         assert ext.required_env_fields() == []
         assert ext.required_tool_context_keys() == []
         assert ext.http_routes() == []
+        assert ext.config_template_dir() is None
 
     async def test_on_message_default_is_false(self) -> None:
         """デフォルトの `on_message` は「処理しなかった」を返す。"""
@@ -114,195 +115,367 @@ class TestExtensionDefaults:
 
 
 # ---------------------------------------------------------------------------
-# TestLoadExtensions
+# TestLoadExtensions（`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` からの読み込み）
 # ---------------------------------------------------------------------------
+
+
+class NestedItemConfig(BaseModel):
+    """入れ子の未知キーの検出を確かめるための要素モデル。"""
+
+    id: str = ""
+
+
+class NestedSectionConfig(BaseModel):
+    """モデルのリストを持つセクションモデル。"""
+
+    items: list[NestedItemConfig] = []
+    child: NestedItemConfig | None = None
+
+
+class SampleSettings(BaseModel):
+    """ダッシュボードで編集する設定のモデル（`config` に書いてはいけない項目）。"""
+
+    template: str = ""
 
 
 @pytest.fixture
-def no_builtin_extensions(monkeypatch: pytest.MonkeyPatch) -> None:
-    """標準機能の拡張を外し、一覧の解釈だけを検証できるようにする。"""
-    monkeypatch.setattr(ext_module, "BUILTIN_EXTENSION_MODULES", ())
-
-
-@pytest.mark.usefixtures("no_builtin_extensions")
-class TestLoadExtensions:
-    def test_empty_spec_loads_nothing(self) -> None:
-        """未設定・空なら 0 個（コア単体起動）。"""
-        assert ext_module.load_extensions([]) == []
-        assert ext_module.get_extensions() == []
-
-    def test_loads_multiple_modules_in_order(
-        self, register_module, make_extension
-    ) -> None:
-        """複数のモジュールを順に読む（前後の空白は除く）。"""
-        register_module("pack_a", extension=make_extension("a"))
-        register_module("pack_b", extension=make_extension("b"))
-
-        loaded = ext_module.load_extensions(["pack_a", " pack_b "])
-
-        assert [e.name for e in loaded] == ["a", "b"]
-
-    def test_missing_module_raises(self) -> None:
-        """存在しないモジュールを指定すると起動が失敗する。"""
-        with pytest.raises(ImportError):
-            ext_module.load_extensions(["no_such_extension_module"])
-
-    def test_module_without_extension_attr_raises(self, register_module) -> None:
-        """`extension` 属性が無いモジュールは fail-fast。"""
-        register_module("bad_pack", something_else=object())
-
-        with pytest.raises(AttributeError, match="must export"):
-            ext_module.load_extensions(["bad_pack"])
-
-    def test_module_with_wrong_type_raises(self, register_module) -> None:
-        """`extension` が `Extension` インスタンスでなければ fail-fast。"""
-        register_module("bad_pack", extension=object())
-
-        with pytest.raises(TypeError, match="Extension instance"):
-            ext_module.load_extensions(["bad_pack"])
-
-    def test_same_module_twice_raises_on_duplicate_name(
-        self, register_module, make_extension
-    ) -> None:
-        """同じモジュールを 2 度並べると name 重複で落ちる。"""
-        register_module("pack_a", extension=make_extension("a"))
-
-        with pytest.raises(ValueError, match="Duplicate extension name"):
-            ext_module.load_extensions(["pack_a", "pack_a"])
-
-    def test_short_name_resolves_to_official_extension_pack(
-        self, register_module, make_extension
-    ) -> None:
-        """`.` を含まない短縮名は公式拡張パック配下として読み込める。"""
-        register_module(
-            "lilla_core.extensions.short_demo", extension=make_extension("short-demo")
-        )
-
-        loaded = ext_module.load_extensions(["short_demo"])
-
-        assert [e.name for e in loaded] == ["short-demo"]
-
-    def test_full_official_path_still_works(
-        self, register_module, make_extension
-    ) -> None:
-        """フルパス指定は従来どおり動く（短縮名は追加の記法であって必須ではない）。"""
-        register_module(
-            "lilla_core.extensions.short_demo", extension=make_extension("short-demo")
-        )
-
-        loaded = ext_module.load_extensions(["lilla_core.extensions.short_demo"])
-
-        assert [e.name for e in loaded] == ["short-demo"]
-
-    def test_dotted_third_party_path_does_not_fall_back(
-        self, register_module, make_extension
-    ) -> None:
-        """`.` を含むパスは公式拡張パックへフォールバックしない。"""
-        register_module(
-            "lilla_core.extensions.not_used", extension=make_extension("not-used")
-        )
-
-        with pytest.raises(ModuleNotFoundError):
-            ext_module.load_extensions(["third_party.not_used"])
-
-    def test_missing_short_name_raises(self) -> None:
-        """公式拡張パックにも該当が無い短縮名は fail-fast。"""
-        with pytest.raises(ModuleNotFoundError):
-            ext_module.load_extensions(["no_such_official_extension_at_all"])
-
-
-# ---------------------------------------------------------------------------
-# TestLoadExtensionsFromYaml
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def yaml_config_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """`extension_modules` を書いた lilla.yaml を `tmp_path` に置き、`CONFIG_ROOT` と cwd を向ける。
+def config_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """最小構成の lilla.yaml を置いた `CONFIG_ROOT` を用意する。
 
     cwd も `tmp_path` へ移し、リポジトリ直下の `.env` を読まないようにする。
-    返す関数に `extension_modules` の値（`...` ならキーごと省く）を渡して書き出す。
     """
     from lilla_core.testing import write_minimal_lilla_yaml
 
     monkeypatch.setenv("CONFIG_ROOT", str(tmp_path))
     monkeypatch.delenv("LILLA_EXTENSIONS", raising=False)
     monkeypatch.chdir(tmp_path)
-
-    def _write(modules=...) -> Path:
-        extra = {} if modules is ... else {"extension_modules": modules}
-        return write_minimal_lilla_yaml(tmp_path, extra=extra)
-
-    return _write
+    write_minimal_lilla_yaml(tmp_path)
+    return tmp_path
 
 
-@pytest.mark.usefixtures("no_builtin_extensions")
-class TestLoadExtensionsFromYaml:
-    """`modules` を省略したときの lilla.yaml の `extension_modules` の読み込み。"""
+#: ビルトイン拡張（ディレクトリが無くても常に読み込まれる）の既定のロード順。
+_BUILTINS = ["notes", "memory"]
 
-    def test_reads_extension_modules(
-        self, yaml_config_root, register_module, make_extension
+
+def _names(extensions) -> list[str]:
+    """拡張の名前をロード順に並べ、ビルトイン拡張を除いたリストを返す。"""
+    return [e.name for e in extensions if e.name not in _BUILTINS]
+
+
+def _write_ext(config_root: Path, name: str, text: str = "") -> Path:
+    """`extensions/<name>/extension.yaml` に生のテキストを書く。"""
+    directory = config_root / "extensions" / name
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "extension.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+class TestLoadExtensions:
+    """`load_extensions()` が設定ディレクトリから拡張を読み込むこと。"""
+
+    def test_no_extensions_dir_loads_only_builtins(self, config_root: Path) -> None:
+        """`extensions/` が無ければビルトイン拡張だけを既定値で読み込む。"""
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+        assert [e.name for e in ext_module.get_extensions()] == _BUILTINS
+        assert config_module().get_config().extensions.notes.max_content_chars == 1_000_000
+
+    def test_builtin_extension_yaml_config_is_read(self, config_root: Path) -> None:
+        """ビルトイン拡張でも `extension.yaml` を置けば `config` を読む。"""
+        from lilla_core.testing import write_extension_yaml
+
+        write_extension_yaml(config_root, "notes", {"max_read_chars": 1234})
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+        assert config_module().get_config().extensions.notes.max_read_chars == 1234
+
+    def test_builtin_directory_without_extension_yaml_is_allowed(
+        self, config_root: Path
     ) -> None:
-        """短縮名とフルパスのどちらでも読み込め、合成後の設定からも一覧が読める。"""
-        register_module("lilla_core.extensions.short_demo", extension=make_extension("short"))
-        register_module("third_party.pack", extension=make_extension("third"))
-        yaml_config_root(["short_demo", "third_party.pack"])
+        """ビルトイン拡張のディレクトリは `extension.yaml` が無くても既定値で読み込む。"""
+        (config_root / "extensions" / "notes" / "tools").mkdir(parents=True)
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("enabled: false\n", "built-in extension and cannot be disabled"),
+            ("module: lilla_core.extensions.notes\n", "built-in extension and its module"),
+            ("module:\n", "built-in extension and its module"),
+        ],
+    )
+    @pytest.mark.parametrize("name", _BUILTINS)
+    def test_builtin_cannot_be_disabled_or_replaced(
+        self, name: str, text: str, message: str, config_root: Path
+    ) -> None:
+        """ビルトイン拡張の `extension.yaml` に `enabled: false` か `module` があれば落とす。"""
+        _write_ext(config_root, name, text)
+
+        with pytest.raises(ValueError, match=message):
+            ext_module.load_extensions()
+
+    def test_builtin_enabled_true_is_allowed(self, config_root: Path) -> None:
+        """`enabled: true` は書いてもよい（既定と同じため）。"""
+        _write_ext(config_root, "memory", "enabled: true\n")
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+
+    def test_loads_module_and_config(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`module` の拡張を読み込み、`config` の値が `cfg.extensions.<節名>` に入る。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module(
+            "third_party.pack",
+            extension=make_extension("my-cfg", config_model=SampleSectionConfig),
+        )
+        write_extension_yaml(
+            config_root, "my-cfg", {"value": "set"}, module="third_party.pack"
+        )
 
         loaded = ext_module.load_extensions()
 
-        assert [e.name for e in loaded] == ["short", "third"]
-        assert config_module().get_config().extension_modules == [
-            "short_demo", "third_party.pack",
-        ]
+        assert _names(loaded) == ["my-cfg"]
+        assert config_module().get_config().extensions.my_cfg.value == "set"
 
-    def test_missing_key_loads_nothing(self, yaml_config_root) -> None:
-        """キーが無ければ拡張は 0 個。"""
-        yaml_config_root()
-
-        assert ext_module.load_extensions() == []
-
-    def test_missing_file_loads_nothing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("text", ["", "# comment only\n", "{}\n", "config:\n", "config: {}\n"])
+    def test_empty_extension_yaml_uses_defaults(
+        self, text: str, config_root: Path, register_module, make_extension
     ) -> None:
-        """lilla.yaml が無ければ一覧は空として扱う（読み込み前の段階では落とさない）。"""
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("LILLA_EXTENSIONS", raising=False)
+        """空・コメントだけ・`{}`・空の `config` はすべて既定値として受け付ける。"""
+        register_module(
+            "lilla_core.extensions.short_demo",
+            extension=make_extension("short-demo", config_model=SampleSectionConfig),
+        )
+        _write_ext(config_root, "short-demo", text)
 
-        assert ext_module._read_extension_modules(tmp_path / "lilla.yaml") == []
+        ext_module.load_extensions()
 
-    @pytest.mark.parametrize(
-        "value", ["google_oauth", [1, 2], ["ok", ""], ["ok", None], None, {"a": 1}]
-    )
-    def test_invalid_extension_modules_raises(self, yaml_config_root, value) -> None:
-        """文字列のリストでなければ、キー名を示して起動エラーにする。"""
-        yaml_config_root(value)
+        assert config_module().get_config().extensions.short_demo.value == "default"
 
-        with pytest.raises(ValueError, match="'extension_modules' .* must be a list"):
+    def test_official_extension_omits_module(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`module` を省略すると `lilla_core.extensions.<名前のハイフンを _ にしたもの>` を読む。"""
+        register_module(
+            "lilla_core.extensions.short_demo", extension=make_extension("short-demo")
+        )
+        _write_ext(config_root, "short-demo")
+
+        assert _names(ext_module.load_extensions()) == ["short-demo"]
+
+    def test_non_official_without_module_raises(self, config_root: Path) -> None:
+        """公式拡張パックに無い名前で `module` を省略すると、書くよう案内して落とす。"""
+        _write_ext(config_root, "no-such-official-extension")
+
+        with pytest.raises(ValueError, match="not an official extension.*Set 'module'"):
             ext_module.load_extensions()
 
-    def test_explicit_modules_ignore_yaml(
-        self, yaml_config_root, register_module, make_extension
+    def test_missing_module_raises(self, config_root: Path) -> None:
+        """`module` を import できなければ起動エラー。"""
+        _write_ext(config_root, "x", "module: no_such_extension_module\n")
+
+        with pytest.raises(ImportError):
+            ext_module.load_extensions()
+
+    def test_module_without_extension_attr_raises(
+        self, config_root: Path, register_module
     ) -> None:
-        """引数で渡したときは lilla.yaml の一覧を読まない。"""
+        """`extension` 属性が無いモジュールは fail-fast。"""
+        register_module("bad_pack", something_else=object())
+        _write_ext(config_root, "bad", "module: bad_pack\n")
+
+        with pytest.raises(AttributeError, match="must export"):
+            ext_module.load_extensions()
+
+    def test_module_with_wrong_type_raises(self, config_root: Path, register_module) -> None:
+        """`extension` が `Extension` インスタンスでなければ fail-fast。"""
+        register_module("bad_pack", extension=object())
+        _write_ext(config_root, "bad", "module: bad_pack\n")
+
+        with pytest.raises(TypeError, match="Extension instance"):
+            ext_module.load_extensions()
+
+    def test_directory_name_must_match_extension_name(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """ディレクトリ名と拡張の `name` が違えば、正しい名前を示して落とす。"""
         register_module("pack_a", extension=make_extension("a"))
-        yaml_config_root(["no_such_module_in_yaml"])
+        _write_ext(config_root, "other", "module: pack_a\n")
 
-        loaded = ext_module.load_extensions(["pack_a"])
+        with pytest.raises(ValueError, match="must match.*extensions/a/"):
+            ext_module.load_extensions()
 
-        assert [e.name for e in loaded] == ["a"]
+    def test_directory_without_extension_yaml_raises(self, config_root: Path) -> None:
+        """ビルトイン以外で `extension.yaml` の無いディレクトリは起動エラー。"""
+        (config_root / "extensions" / "files" / "tools").mkdir(parents=True)
 
-    def test_string_modules_argument_is_rejected(self) -> None:
-        """カンマ区切りの文字列を渡す旧い呼び方は型エラーにする（1 文字ずつ読まない）。"""
-        with pytest.raises(TypeError, match="not a string"):
-            ext_module.load_extensions("pack_a")
+        with pytest.raises(ValueError, match="has no extension.yaml"):
+            ext_module.load_extensions()
+
+    def test_files_and_dot_directories_are_ignored(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`extensions/` 直下のファイルと `.` で始まるディレクトリは見ない。"""
+        register_module("pack_a", extension=make_extension("a"))
+        _write_ext(config_root, "a", "module: pack_a\n")
+        (config_root / "extensions" / "README.md").write_text("memo", encoding="utf-8")
+        (config_root / "extensions" / ".git").mkdir()
+
+        assert _names(ext_module.load_extensions()) == ["a"]
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("modules: x\n", "unknown top-level key.*modules"),
+            ("enabled: 'no'\n", "'enabled' must be true or false"),
+            ("module: ''\n", "'module' must be a non-empty string"),
+            ("module: [a]\n", "'module' must be a non-empty string"),
+            ("- a\n", "top level must be a mapping"),
+            ("config: [\n", "invalid YAML"),
+        ],
+    )
+    def test_invalid_extension_yaml_raises(
+        self, text: str, message: str, config_root: Path
+    ) -> None:
+        """未知のキー・型違い・YAML の誤りは、ファイルの場所つきで落とす。"""
+        _write_ext(config_root, "x", text)
+
+        with pytest.raises(ValueError, match=message):
+            ext_module.load_extensions()
+
+    def test_disabled_extension_is_skipped_without_inspection(
+        self, config_root: Path
+    ) -> None:
+        """`enabled: false` なら import も `config` の検査もしない。"""
+        path = _write_ext(
+            config_root,
+            "off",
+            "module: no_such_extension_module\nenabled: false\nconfig:\n  unknown: 1\n",
+        )
+        (path.parent / "tools").mkdir()
+
+        assert _names(ext_module.load_extensions()) == []
+
+    def test_unknown_config_key_raises(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`config` の未知キーは、入れ子の場所まで示して落とす。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module(
+            "pack_n", extension=make_extension("n", config_model=NestedSectionConfig)
+        )
+        write_extension_yaml(
+            config_root,
+            "n",
+            {"items": [{"id": "a", "typo": 1}], "child": {"idd": "b"}, "nope": 1},
+            module="pack_n",
+        )
+
+        with pytest.raises(
+            ValueError,
+            match=r"unknown config key\(s\): config\.items\[0\]\.typo, config\.child\.idd, config\.nope",
+        ):
+            ext_module.load_extensions()
+
+    def test_config_for_extension_without_model_raises(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`config_model()` を持たない拡張に `config` を書いたら落とす（空の `{}` は許す）。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module("pack_a", extension=make_extension("a"))
+        write_extension_yaml(config_root, "a", {"x": 1}, module="pack_a")
+
+        with pytest.raises(ValueError, match="has no config"):
+            ext_module.load_extensions()
+
+        write_extension_yaml(config_root, "a", {}, module="pack_a")
+        assert _names(ext_module.load_extensions()) == ["a"]
+
+    def test_config_must_be_a_mapping(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`config` が辞書でなければ落とす。"""
+        register_module(
+            "pack_a", extension=make_extension("a", config_model=SampleSectionConfig)
+        )
+        _write_ext(config_root, "a", "module: pack_a\nconfig: [1]\n")
+
+        with pytest.raises(ValueError, match="'config' must be a mapping"):
+            ext_module.load_extensions()
+
+    def test_dashboard_managed_key_raises(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """ダッシュボードで編集する設定の項目を `config` に書いたら移行先を示して落とす。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module(
+            "pack_a",
+            extension=make_extension(
+                "a", config_model=SampleSectionConfig, settings_model=SampleSettings
+            ),
+        )
+        write_extension_yaml(config_root, "a", {"template": "x"}, module="pack_a")
+
+        with pytest.raises(ValueError, match="managed in the dashboard.*config.template"):
+            ext_module.load_extensions()
+
+    def test_declared_env_field_is_readable_after_load(
+        self, config_root: Path, register_module, make_extension,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """ロード後の `get_config().env` で拡張の秘匿フィールドが読める。"""
+        monkeypatch.setenv("SAMPLE_SECRET", "s3cret")
+        register_module(
+            "pack_env",
+            extension=make_extension("env", env_fields={"sample_secret": "SAMPLE_SECRET"}),
+        )
+        _write_ext(config_root, "env", "module: pack_env\n")
+
+        ext_module.load_extensions()
+
+        assert config_module().get_config().env.sample_secret == "s3cret"
+
+    def test_composition_overrides_import_side_effect_set_config(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """拡張が import 副作用で差し込んだ設定は、合成結果で上書きされる。"""
+        host_instance = config_module().AppConfig()
+        config_module().set_config(host_instance)
+        register_module("pack_cfg", extension=make_extension("cfg"))
+        _write_ext(config_root, "cfg", "module: pack_cfg\n")
+
+        ext_module.load_extensions()
+
+        assert config_module().get_config() is not host_instance
+
+    def test_config_root_argument(
+        self, tmp_path: Path, config_root: Path, register_module, make_extension
+    ) -> None:
+        """引数で渡した `config_root` の `extensions/` を読む。"""
+        other = tmp_path / "other"
+        other.mkdir()
+        register_module("pack_a", extension=make_extension("a"))
+        _write_ext(other, "a", "module: pack_a\n")
+
+        assert _names(ext_module.load_extensions(other)) == ["a"]
 
     def test_config_root_from_dotenv(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, register_module, make_extension
     ) -> None:
-        """`CONFIG_ROOT` が `.env` にだけあるときも、その lilla.yaml を読む。"""
+        """`CONFIG_ROOT` が `.env` にだけあるときも、そこの `extensions/` を読む。"""
+        from lilla_core.testing import write_minimal_lilla_yaml
+
         config_dir = tmp_path / "conf"
         config_dir.mkdir()
-        (config_dir / "lilla.yaml").write_text("extension_modules:\n  - pack_a\n", encoding="utf-8")
+        write_minimal_lilla_yaml(config_dir)
+        register_module("pack_a", extension=make_extension("a"))
+        _write_ext(config_dir, "a", "module: pack_a\n")
         (tmp_path / ".env").write_text(f"CONFIG_ROOT={config_dir}\n", encoding="utf-8")
         monkeypatch.delenv("CONFIG_ROOT", raising=False)
         monkeypatch.delenv("LILLA_EXTENSIONS", raising=False)
@@ -310,28 +483,26 @@ class TestLoadExtensionsFromYaml:
 
         values = ext_module._dotenv_file_values()
 
-        assert ext_module._read_extension_modules(ext_module._lilla_yaml_path(values)) == [
-            "pack_a"
-        ]
+        assert ext_module._config_root(values) == config_dir
+        assert [e.name for e in ext_module.scan_extension_dirs(config_dir)] == ["a"]
 
     def test_default_config_root(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """どちらにも無ければ `/app/config/lilla.yaml`。"""
+        """どちらにも無ければ `/app/config`。"""
         monkeypatch.delenv("CONFIG_ROOT", raising=False)
 
-        assert ext_module._lilla_yaml_path({}) == Path("/app/config/lilla.yaml")
+        assert ext_module._config_root({}) == Path("/app/config")
 
-    def test_does_not_import_core_config_before_extensions(
-        self, tmp_path: Path
-    ) -> None:
-        """一覧の読み込みでは `core/config.py` を import せず、拡張の import が先に来る。
+    def test_does_not_import_core_config_before_extensions(self, tmp_path: Path) -> None:
+        """読み込みでは `core/config.py` を import せず、拡張の import が先に来る。
 
         `sys.modules` を書き換えると他のテストの参照とずれるため、別プロセスで確かめる。
         """
         import subprocess
 
-        from lilla_core.testing import write_minimal_lilla_yaml
+        from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
-        write_minimal_lilla_yaml(tmp_path, extra={"extension_modules": ["probe_ext"]})
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(tmp_path, "probe", module="probe_ext")
         (tmp_path / "probe_ext.py").write_text(
             "import sys\n"
             "from lilla_core.core.extension import Extension\n"
@@ -341,9 +512,7 @@ class TestLoadExtensionsFromYaml:
             "extension = _Probe()\n",
             encoding="utf-8",
         )
-        env = {
-            k: v for k, v in os.environ.items() if k != "LILLA_EXTENSIONS"
-        }
+        env = {k: v for k, v in os.environ.items() if k != "LILLA_EXTENSIONS"}
         env.update(
             CONFIG_ROOT=str(tmp_path),
             PYTHONPATH=str(tmp_path) + os.pathsep
@@ -365,76 +534,123 @@ class TestLoadExtensionsFromYaml:
         assert result.returncode == 0, result.stderr
         assert "config_imported=False" in result.stdout
 
+    def test_logs_loaded_and_disabled_extensions(
+        self, config_root: Path, register_module, make_extension,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """読み込んだ拡張と止めた拡張を INFO ログに出す。"""
+        register_module("pack_a", extension=make_extension("a"))
+        _write_ext(config_root, "a", "module: pack_a\n")
+        _write_ext(config_root, "off", "enabled: false\n")
 
-@pytest.mark.usefixtures("no_builtin_extensions")
-class TestRemovedEnvVar:
-    """廃止した `LILLA_EXTENSIONS` が残っていたら起動エラーにする。"""
+        with caplog.at_level(logging.INFO, logger=ext_module.__name__):
+            ext_module.load_extensions()
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert "Extensions loaded: a, notes, memory" in messages
+        assert "Extensions disabled: off" in messages
+
+
+class TestRemovedSettings:
+    """廃止した設定が残っていたら、移行先を示して起動エラーにする。"""
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"extension_modules": ["google_oauth"]},
+            {"extension_modules": []},
+            {"extensions": {"notes": {"max_read_chars": 1}}},
+            {"extensions": None},
+        ],
+    )
+    def test_lilla_yaml_keys_raise(
+        self, extra: dict, config_root: Path
+    ) -> None:
+        """`lilla.yaml` の `extension_modules` / `extensions:` は、空でも notes / memory の案内つきで落とす。"""
+        import yaml
+
+        path = config_root / "lilla.yaml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data.update(extra)
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+        with pytest.raises(
+            ValueError,
+            match=r"(?s)no longer supported.*extensions/<extension name>/extension.yaml.*built-in notes and memory extensions are still always loaded",
+        ):
+            ext_module.load_extensions()
 
     @pytest.mark.parametrize("value", ["google_oauth", ""])
     def test_os_environ_raises(
-        self, value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, value: str, config_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """OS 環境変数に残っていれば、空でも `extension_modules` への移行を案内して落とす。"""
-        monkeypatch.chdir(tmp_path)
+        """OS 環境変数 `LILLA_EXTENSIONS` が残っていれば、空でも移行を案内して落とす。"""
         monkeypatch.setenv("LILLA_EXTENSIONS", value)
 
-        with pytest.raises(ValueError, match="LILLA_EXTENSIONS.*extension_modules"):
-            ext_module.load_extensions([])
+        with pytest.raises(ValueError, match="LILLA_EXTENSIONS.*extension.yaml"):
+            ext_module.load_extensions()
 
-    def test_dotenv_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_dotenv_raises(self, config_root: Path) -> None:
         """`.env` に残っていても落とす。"""
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("LILLA_EXTENSIONS", raising=False)
-        (tmp_path / ".env").write_text("LILLA_EXTENSIONS=\n", encoding="utf-8")
+        (config_root / ".env").write_text("LILLA_EXTENSIONS=\n", encoding="utf-8")
 
         with pytest.raises(ValueError, match="no longer supported"):
-            ext_module.load_extensions([])
+            ext_module.load_extensions()
 
 
-@pytest.mark.usefixtures("no_builtin_extensions")
 class TestSortByRequires:
     """`load_extensions()` が `requires` でロード順を並べ替えること。"""
 
-    def test_dependency_is_loaded_first(self, register_module, make_extension) -> None:
-        """依存先を後ろに書いても先にロードされる。"""
-        calendar = make_extension("calendar")
+    def test_dependency_is_loaded_first(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """名前が後ろでも依存先が先にロードされる。"""
+        calendar = make_extension("a-calendar")
         calendar.requires = ("google-oauth",)
         register_module("pack_calendar", extension=calendar)
         register_module("pack_oauth", extension=make_extension("google-oauth"))
+        _write_ext(config_root, "a-calendar", "module: pack_calendar\n")
+        _write_ext(config_root, "google-oauth", "module: pack_oauth\n")
 
-        loaded = ext_module.load_extensions(["pack_calendar", "pack_oauth"])
+        loaded = ext_module.load_extensions()
 
-        assert [e.name for e in loaded] == ["google-oauth", "calendar"]
+        assert _names(loaded) == ["google-oauth", "a-calendar"]
 
-    def test_unrelated_extensions_keep_written_order(self, make_extension) -> None:
-        """依存で前後が決まらないものは書いた順を保つ（安定ソート）。"""
-        a = make_extension("a")
+    def test_unrelated_extensions_are_sorted_by_name(self, make_extension) -> None:
+        """依存で前後が決まらないものは名前の昇順（渡した順には依らない）。"""
+        d = make_extension("d")
         b = make_extension("b")
         b.requires = ("d",)
         c = make_extension("c")
-        d = make_extension("d")
+        a = make_extension("a")
 
-        ordered = ext_module._sort_by_requires([], [a, b, c, d])
+        ordered = ext_module._sort_by_requires([d, c, b, a])
 
         assert [e.name for e in ordered] == ["a", "c", "d", "b"]
 
-    def test_builtins_stay_first(self, make_extension) -> None:
-        """標準機能は並べ替えの対象外で、依存先としては置き済みとして扱う。"""
-        builtin = make_extension("notes")
-        ext = make_extension("x")
-        ext.requires = ("notes",)
-
-        assert ext_module._sort_by_requires([builtin], [ext]) == [ext]
-
     def test_missing_dependency_names_extensions(self, make_extension) -> None:
-        """依存先がロードされていなければ、要求元と依存先の名前つきで落とす。"""
+        """依存先が読み込まれていなければ、置くべきディレクトリを示して落とす。"""
         ext = make_extension("calendar")
         ext.requires = ("google-oauth",)
 
         with pytest.raises(
-            ValueError, match="Extension 'calendar' requires extension.*'google-oauth'.*extension_modules"
+            ValueError,
+            match="Extension 'calendar' requires extension 'google-oauth'.*extensions/google-oauth/extension.yaml",
         ):
-            ext_module._sort_by_requires([], [ext])
+            ext_module._sort_by_requires([ext])
+
+    def test_disabled_dependency_names_extensions(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """依存先を `enabled: false` で止めていれば、そう示して落とす。"""
+        memory = make_extension("memory-x")
+        memory.requires = ("notes-x",)
+        register_module("pack_memory", extension=memory)
+        _write_ext(config_root, "memory-x", "module: pack_memory\n")
+        _write_ext(config_root, "notes-x", "enabled: false\n")
+
+        with pytest.raises(ValueError, match="'memory-x' requires extension 'notes-x'.*disabled"):
+            ext_module.load_extensions()
 
     def test_cycle_names_extensions(self, make_extension) -> None:
         """循環していれば、循環をたどった名前つきで落とす。"""
@@ -447,7 +663,7 @@ class TestSortByRequires:
         free = make_extension("free")
 
         with pytest.raises(ValueError, match="cycle: a -> b -> c -> a"):
-            ext_module._sort_by_requires([], [free, a, b, c])
+            ext_module._sort_by_requires([free, a, b, c])
 
     def test_self_dependency_is_a_cycle(self, make_extension) -> None:
         """自分自身への依存も循環として落とす。"""
@@ -455,38 +671,61 @@ class TestSortByRequires:
         a.requires = ("a",)
 
         with pytest.raises(ValueError, match="cycle: a -> a"):
-            ext_module._sort_by_requires([], [a])
+            ext_module._sort_by_requires([a])
 
 
 # ---------------------------------------------------------------------------
-# TestImportExtensionModule
+# TestOfficialExtensionTemplates
 # ---------------------------------------------------------------------------
 
 
-class TestImportExtensionModule:
-    """`_import_extension_module()` の短縮名解決ロジック単体のテスト。"""
+#: 設定テンプレートを同梱する公式拡張パックの拡張（ディレクトリ名 = `name`）。
+_OFFICIAL_EXTENSIONS = (
+    "diary", "files", "google-calendar", "google-drive", "google-oauth", "memory", "notes",
+)
 
-    def test_internal_import_failure_does_not_fall_back(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """モジュール自体は存在するが内部の import が別名で失敗した場合はフォールバックしない。
 
-        フォールバックの対象は「短縮名そのものが見つからない」ときに限る。同名の
-        モジュールが見つかったうえで初期化に失敗した場合は、公式拡張パックへ
-        逃げずその場で失敗する。
-        """
+class TestOfficialExtensionTemplates:
+    """公式拡張パックの拡張は、同梱の設定テンプレートをそのまま置けば読み込めること。"""
 
-        def _fake_import(name: str):
-            if name == "flaky_pack":
-                raise ModuleNotFoundError(
-                    "missing dependency", name="some_missing_dependency"
-                )
-            raise AssertionError(f"unexpected import attempt: {name}")
+    def _copy_templates(self, config_root: Path, names: tuple[str, ...]) -> None:
+        """各拡張の `config_template_dir()` を `extensions/<name>/` へコピーする。"""
+        import shutil
 
-        monkeypatch.setattr(ext_module.importlib, "import_module", _fake_import)
+        for name in names:
+            module = importlib.import_module(
+                f"lilla_core.extensions.{name.replace('-', '_')}"
+            )
+            template = module.extension.config_template_dir()
+            assert template is not None and (template / "extension.yaml").is_file()
+            shutil.copytree(template, config_root / "extensions" / name)
 
-        with pytest.raises(ModuleNotFoundError, match="missing dependency"):
-            ext_module._import_extension_module("flaky_pack")
+    def test_all_templates_load(self, config_root: Path) -> None:
+        """7 つのテンプレートで起動でき、memory は notes の後ろにロードされる。"""
+        self._copy_templates(config_root, _OFFICIAL_EXTENSIONS)
+
+        names = [e.name for e in ext_module.load_extensions()]
+
+        assert sorted(names) == sorted(_OFFICIAL_EXTENSIONS)
+        assert names.index("notes") < names.index("memory")
+        assert names.index("google-oauth") < names.index("google-calendar")
+        assert ext_module.get_file_storage("notes") is not None
+        assert config_module().get_config().extensions.notes.max_content_chars == 1_000_000
+
+    def test_memory_requires_notes(self, config_root: Path) -> None:
+        """memory は notes を requires し、notes の後ろにロードされる。"""
+        from lilla_core.extensions.memory import extension as memory
+
+        assert memory.requires == ("notes",)
+        self._copy_templates(config_root, ("memory",))
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+
+    def test_diary_does_not_require_notes(self, config_root: Path) -> None:
+        """diary は notes が無くても読み込める（清書は notes が無ければ書かないだけ）。"""
+        self._copy_templates(config_root, ("diary",))
+
+        assert _names(ext_module.load_extensions()) == ["diary"]
 
 
 # ---------------------------------------------------------------------------
@@ -956,135 +1195,6 @@ class TestRequiredToolContextKeys:
             ext_module.set_extensions([
                 make_extension("consumer", required_tool_context_keys=["google_client"]),
             ])
-
-
-# ---------------------------------------------------------------------------
-# TestLoadExtensionsComposesConfig
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.usefixtures("no_builtin_extensions")
-class TestLoadExtensionsComposesConfig:
-    """`load_extensions()` が申告を合成してプロセスの設定に据えること。"""
-
-    def test_declared_section_is_readable_after_load(
-        self, register_module, make_extension
-    ) -> None:
-        """ロード後の `get_config()` で拡張のセクションが読める。"""
-        register_module(
-            "pack_cfg",
-            extension=make_extension("my-cfg", config_model=SampleSectionConfig),
-        )
-
-        ext_module.load_extensions(["pack_cfg"])
-
-        assert config_module().get_config().extensions.my_cfg.value == "default"
-
-    def test_declared_env_field_is_readable_after_load(
-        self, register_module, make_extension, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """ロード後の `get_config().env` で拡張の秘匿フィールドが読める。"""
-        monkeypatch.setenv("SAMPLE_SECRET", "s3cret")
-        register_module(
-            "pack_env",
-            extension=make_extension("env", env_fields={"sample_secret": "SAMPLE_SECRET"}),
-        )
-
-        ext_module.load_extensions(["pack_env"])
-
-        assert config_module().get_config().env.sample_secret == "s3cret"
-
-    def test_composition_overrides_import_side_effect_set_config(
-        self, register_module, make_extension
-    ) -> None:
-        """拡張が import 副作用で差し込んだ設定は、合成結果で上書きされる。"""
-        host_instance = config_module().AppConfig()
-        config_module().set_config(host_instance)
-        register_module("pack_cfg", extension=make_extension("cfg"))
-
-        ext_module.load_extensions(["pack_cfg"])
-
-        assert config_module().get_config() is not host_instance
-
-    def test_zero_extensions_still_set_a_plain_config(self) -> None:
-        """拡張 0 個でも素の `AppConfig` が据えられる（コア単体起動）。"""
-        ext_module.load_extensions([])
-
-        assert type(config_module().get_config()) is config_module().AppConfig
-
-
-# ---------------------------------------------------------------------------
-# TestBuiltinExtensions
-# ---------------------------------------------------------------------------
-
-
-def _builtin_extension_names() -> list[str]:
-    """`BUILTIN_EXTENSION_MODULES` の各モジュールが export する拡張の名前を並び順で返す。"""
-    return [
-        importlib.import_module(path).extension.name
-        for path in ext_module.BUILTIN_EXTENSION_MODULES
-    ]
-
-
-class TestBuiltinExtensions:
-    """標準機能の拡張（`notes` / `memory`）は `extension_modules` によらず常に読み込まれる。"""
-
-    def test_builtin_modules_are_notes_and_memory(self) -> None:
-        """標準機能は notes と memory だけ（他の公式拡張パックの拡張は並べたときだけ有効）。"""
-        assert ext_module.BUILTIN_EXTENSION_MODULES == (
-            "lilla_core.extensions.notes",
-            "lilla_core.extensions.memory",
-        )
-
-    def test_empty_spec_loads_builtins(self) -> None:
-        """空でも notes と memory が読み込まれ、保存先・画面・設定が有効になる。"""
-        loaded = ext_module.load_extensions([])
-
-        assert [e.name for e in loaded] == _builtin_extension_names()
-        assert ext_module.get_file_storage("notes") is not None
-        assert [p.name for p in ext_module.get_dashboard_pages()] == ["notes"]
-        assert len(ext_module.get_startup_repos()) == 1
-        notes_cfg = config_module().get_config().extensions.notes
-        assert notes_cfg.max_content_chars == 1_000_000
-
-    def test_notes_is_loaded_before_listed_extensions(
-        self, register_module, make_extension
-    ) -> None:
-        """標準機能は先頭に入り、並べた拡張はその後ろにロード順で続く。"""
-        dependent = make_extension("a")
-        dependent.requires = ("notes",)
-        register_module("pack_a", extension=dependent)
-
-        loaded = ext_module.load_extensions(["pack_a"])
-
-        assert [e.name for e in loaded] == [*_builtin_extension_names(), "a"]
-
-    @pytest.mark.parametrize(
-        "entry", ["notes", "lilla_core.extensions.notes", "memory", "lilla_core.extensions.memory"]
-    )
-    def test_listed_notes_is_skipped_with_warning(
-        self, entry: str, register_module, make_extension, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """一覧に notes が書かれていても二重登録にせず、警告して読み飛ばす。"""
-        register_module("pack_a", extension=make_extension("a"))
-
-        with caplog.at_level(logging.WARNING, logger=ext_module.__name__):
-            loaded = ext_module.load_extensions(["pack_a", entry])
-
-        assert [e.name for e in loaded] == [*_builtin_extension_names(), "a"]
-        assert any(
-            "built-in feature" in r.getMessage() and entry in r.getMessage()
-            for r in caplog.records
-        )
-
-    def test_other_extension_named_notes_still_conflicts(
-        self, register_module, make_extension
-    ) -> None:
-        """notes と同名の別の拡張は、従来どおり名前の衝突で落ちる。"""
-        register_module("other_notes", extension=make_extension("notes"))
-
-        with pytest.raises(ValueError, match="Duplicate extension name"):
-            ext_module.load_extensions(["other_notes"])
 
 
 # ---------------------------------------------------------------------------
@@ -1560,22 +1670,15 @@ class TestDisplayName:
         with pytest.raises(ValueError, match="display_name"):
             ext_module.set_extensions([make_extension("habits", display_name=value)])
 
-    def test_builtin_and_official_follow_the_module(self) -> None:
-        """標準機能はモジュールが `BUILTIN_EXTENSION_MODULES`、公式は `lilla_core.extensions.` の下。"""
+    def test_official_follows_the_module(self) -> None:
+        """モジュールが `lilla_core.extensions.` の下にあれば公式（notes / memory も同じ扱い）。"""
 
         def _ext(module: str):
             return type("Ext", (Extension,), {"__module__": module, "name": "x"})()
 
-        notes = _ext("lilla_core.extensions.notes")
-        diary = _ext("lilla_core.extensions.diary")
-        outside = _ext("habits")
-
-        assert ext_module.is_builtin_extension(notes) is True
-        assert ext_module.is_official_extension(notes) is False
-        assert ext_module.is_builtin_extension(diary) is False
-        assert ext_module.is_official_extension(diary) is True
-        assert ext_module.is_builtin_extension(outside) is False
-        assert ext_module.is_official_extension(outside) is False
+        assert ext_module.is_official_extension(_ext("lilla_core.extensions.notes")) is True
+        assert ext_module.is_official_extension(_ext("lilla_core.extensions.diary")) is True
+        assert ext_module.is_official_extension(_ext("habits")) is False
 
 
 # ---------------------------------------------------------------------------

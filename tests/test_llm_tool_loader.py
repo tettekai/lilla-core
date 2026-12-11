@@ -469,6 +469,19 @@ class TestLoadLlmToolsBundledConfigs:
 
         assert result == {}
 
+    def test_disabled_extension_directory_is_skipped(
+        self, llm_tool_loader, pack_configs: Path, tool_root: Path, config_root: Path
+    ) -> None:
+        """`extension.yaml` で `enabled: false` の拡張のディレクトリは、`tools/` があっても見ない。"""
+        off = config_root / "extensions" / "off"
+        (off / "tools").mkdir(parents=True)
+        (off / "extension.yaml").write_text("enabled: false\n", encoding="utf-8")
+        _write_yaml(off / "tools", "llm_unknown.yaml", "description: x\n")
+
+        result = llm_tool_loader.load_llm_tools(tool_roots=[tool_root], config_root=config_root)
+
+        assert result["llm_pack"]["schema"]["description"] == "from pack"
+
     def test_user_yaml_with_bundled_name_fails_fast(
         self, llm_tool_loader, pack_configs: Path, tool_root: Path, config_root: Path
     ) -> None:

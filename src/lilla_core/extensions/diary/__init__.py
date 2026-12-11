@@ -1,9 +1,9 @@
 """日記（日記ドラフト）の設定・リポジトリ・LLM ツール・会話向けの説明をまとめた拡張。
 
 認可も他拡張も必要としない独立した拡張（`files` と同じ）のため
-`requires` を持たない。誰からも `requires` されていないため、日記を使わない構成では
-lilla.yaml の `extension_modules` から外してよい
-（そのときは lilla.yaml に `extensions.diary` を書いていれば一緒に消す）。
+`requires` を持たない。`${CONFIG_ROOT}/extensions/diary/extension.yaml` を置いて読み込み、
+誰からも `requires` されていないため、日記を使わない構成ではディレクトリを置かない
+（`enabled: false` でもよい）。
 
 この拡張が持つもの:
 - `extensions.diary` セクションのモデル（`DiaryConfig`。YAML 担当の項目は無く、節ごと
@@ -146,11 +146,10 @@ def check_faircopy_storages(value: Any) -> list[str]:
 
 
 class DiaryConfig(BaseModel):
-    """lilla.yaml の `extensions.diary` セクション（YAML 担当の項目は今は無い）。
+    """extension.yaml の `config`（`cfg.extensions.diary`）（YAML 担当の項目は今は無い）。
 
     日記の設定はすべてダッシュボードで編集する画面管理の設定（`DiarySettings`）にある。
-    その項目を YAML に書くとコアが移行先を示して起動時に落とす。節そのもの
-    （`extensions.diary:`）は空なら残っていてもよい。
+    その項目を `config` に書くとコアが移行先を示して起動時に落とす。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -333,6 +332,10 @@ class DiaryExtension(Extension):
     def locale_dirs(self) -> list[Path]:
         """清書タスクの通知に使う文言カタログ（`lilla_core/extensions/diary/locales/`）を返す。"""
         return [_PACKAGE_DIR / "locales"]
+
+    def config_template_dir(self) -> Path:
+        """`${CONFIG_ROOT}/extensions/<拡張名>/` の雛形（このパッケージの `config_template/`）を返す。"""
+        return Path(__file__).resolve().parent / "config_template"
 
 
 extension = DiaryExtension()

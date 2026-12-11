@@ -401,19 +401,15 @@
       </div>
     </section>
 
-    <!-- 設定。左のメニュー（全般・標準機能・拡張機能）と右の本文に分ける。
+    <!-- 設定。左のメニュー（全般・拡張機能）と右の本文に分ける。
          どのサブ画面を出すかは settingsView（#/settings 以下のハッシュから決める）。 -->
     <section x-show="activeTab === 'settings'">
       <div class="settings-layout">
         <nav class="settings-menu" aria-label="設定のメニュー">
           <button :class="{ active: settingsView.section === 'general' }"
             @click="navigateHash('#/settings')">全般</button>
-          <template x-for="item in builtinExtensions()" :key="item.name">
-            <button :class="{ active: settingsView.section === 'extension' && settingsView.name === item.name }"
-              @click="navigateHash(item.settings_hash)" x-text="item.display_name"></button>
-          </template>
           <button :class="{ active: settingsView.section === 'extension-list'
-              || (settingsView.section === 'extension' && !isBuiltinSelected()) }"
+              || settingsView.section === 'extension' }"
             @click="navigateHash('#/settings/extensions')">拡張機能</button>
         </nav>
 
@@ -471,18 +467,18 @@
             </template>
           </div>
 
-          <!-- 拡張機能の一覧（標準機能を除く、読み込んだ拡張すべて） -->
+          <!-- 拡張機能の一覧（読み込んだ拡張すべて） -->
           <div x-show="settingsView.section === 'extension-list'">
             <h2 class="settings-title">拡張機能</h2>
             <div x-show="exts.loading" class="loading">読み込み中...</div>
             <div class="ext-error" x-show="exts.listError">
               <span x-text="exts.listError"></span>
             </div>
-            <div x-show="!exts.loading && !exts.listError && otherExtensions().length === 0" class="empty">
+            <div x-show="!exts.loading && !exts.listError && exts.items.length === 0" class="empty">
               読み込んでいる拡張機能はありません
             </div>
             <div class="settings-ext-list">
-              <template x-for="item in otherExtensions()" :key="item.name">
+              <template x-for="item in exts.items" :key="item.name">
                 <button class="settings-ext-item" @click="navigateHash(item.settings_hash)">
                   <span class="settings-ext-name">
                     <span x-text="item.display_name"></span>
@@ -499,7 +495,7 @@
           <div x-show="settingsView.section === 'extension'">
             <template x-if="settingsItem()">
               <div class="settings-ext-header">
-                <button class="settings-back" x-show="!isBuiltinSelected()"
+                <button class="settings-back"
                   @click="navigateHash('#/settings/extensions')">← 拡張機能</button>
                 <h2 class="settings-title">
                   <span x-text="settingsItem().display_name"></span>

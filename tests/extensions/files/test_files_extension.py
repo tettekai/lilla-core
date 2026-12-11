@@ -114,20 +114,18 @@ class TestComposition:
 
     @pytest.fixture
     def config_root(self, tmp_path: Path) -> Path:
-        """`extensions.files` だけを持つ最小構成の `lilla.yaml` を書いたディレクトリ。"""
-        from lilla_core.testing import write_minimal_lilla_yaml
+        """files の `extension.yaml` だけを持つ最小構成のディレクトリ。"""
+        from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
         (tmp_path / "data").mkdir()
-        write_minimal_lilla_yaml(
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(
             tmp_path,
-            extra={
-                "extensions": {
-                    "files": {
-                        "read_only_dirs": [str(tmp_path / "data")],
-                        "writable_dirs": [{"path": str(tmp_path / "out"), "name": "out"}],
-                        "max_read_chars": 500,
-                    }
-                }
+            "files",
+            {
+                "read_only_dirs": [str(tmp_path / "data")],
+                "writable_dirs": [{"path": str(tmp_path / "out"), "name": "out"}],
+                "max_read_chars": 500,
             },
         )
         return tmp_path

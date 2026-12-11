@@ -29,13 +29,14 @@ _REDIRECT_URI = "http://localhost:8765/oauth/google-oauth/callback"
 
 
 def _write_config_root(directory: Path, client_id: str | None = "gc-id") -> Path:
-    """`extensions.google_oauth` だけを持つ最小構成の `lilla.yaml` を書く。"""
-    from lilla_core.testing import write_minimal_lilla_yaml
+    """google-oauth の `extension.yaml` だけを持つ最小構成を書く。"""
+    from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
     section = {"redirect_uri": _REDIRECT_URI}
     if client_id is not None:
         section["client_id"] = client_id
-    write_minimal_lilla_yaml(directory, extra={"extensions": {"google_oauth": section}})
+    write_minimal_lilla_yaml(directory)
+    write_extension_yaml(directory, "google-oauth", section)
     return directory
 
 

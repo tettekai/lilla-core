@@ -1,9 +1,9 @@
 """memory 拡張のメモリ（会話で覚えておきたいことを記録し、夜間に整理して notes へ残す）。
 
 コア本体の会話メモリ（`services/memory_manager.py` の会話履歴・ユーザーメモ・セッション
-メモリ）とは別物で、こちらは「memory 拡張のメモリ」。`notes` と同じ標準機能で、コアの
-`load_extensions()` が `extension_modules` によらず常に読み込む（`core/extension.py` の
-`BUILTIN_EXTENSION_MODULES`）。会話で使うかどうかはダッシュボードの設定
+メモリ）とは別物で、こちらは「memory 拡張のメモリ」。ビルトイン拡張で
+常に読み込み（無効化できない）、記録の整理先に notes を使うため `requires = ("notes",)` を持つ
+（notes もビルトインなので常にそろう）。会話で使うかどうかはダッシュボードの設定
 `use_in_conversation`（既定はオン）で決める。
 
 この拡張が持つもの:
@@ -83,7 +83,7 @@ def normalize_hhmm(value: Any) -> str:
 
 
 class MemoryConfig(BaseModel):
-    """lilla.yaml の `extensions.memory` セクション（YAML 担当の項目は今は無い）。
+    """extension.yaml の `config`（`cfg.extensions.memory`）（YAML 担当の項目は今は無い）。
 
     設定はすべてダッシュボードで編集する画面管理の設定（`MemorySettings`）にある。
     """
@@ -185,6 +185,7 @@ class MemoryExtension(Extension):
     """メモリの設定・リポジトリ・ツール・夜間タスク・会話向けの説明を申告する拡張。"""
 
     name = "memory"
+    requires = ("notes",)
 
     def display_name(self) -> str:
         """ダッシュボードの設定画面に出す表示名を返す（画面の文言に合わせて日本語の直書き）。"""
@@ -193,6 +194,10 @@ class MemoryExtension(Extension):
     def config_model(self) -> type[BaseModel]:
         """メモリ用の YAML セクションのモデルを返す（節名は `extensions.memory`）。"""
         return MemoryConfig
+
+    def config_template_dir(self) -> Path:
+        """`${CONFIG_ROOT}/extensions/<拡張名>/` の雛形（このパッケージの `config_template/`）を返す。"""
+        return Path(__file__).resolve().parent / "config_template"
 
     def settings_model(self) -> type[BaseModel]:
         """ダッシュボードで編集する設定（会話で使うか・日付の区切り）のモデルを返す。"""

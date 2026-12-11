@@ -1,7 +1,7 @@
-# ノート置き場（標準機能）
+# ノート置き場（公式拡張パック）
 
-ノート置き場（`notes`）は、設定なしで使えるテキストの置き場所です。lilla-core の **標準機能** で、
-lilla.yaml の `extension_modules` に並べなくても常に有効です。中身はディスク上の bare Git リポジトリに置いた
+ノート置き場（`notes`）は、設定なしで使えるテキストの置き場所です。lilla-core の公式拡張パックの
+ビルトイン拡張で、常に読み込まれます（無効にはできません）。設定を変えるときだけ `${CONFIG_ROOT}/extensions/notes/extension.yaml` を置きます。中身はディスク上の bare Git リポジトリに置いた
 「パス + 本文」のファイル群で、1 回の書き込みが 1 コミットになります（作成・更新日時はコミットの
 時刻から決めます）。次の 4 通りで使います。
 
@@ -18,17 +18,25 @@ lilla.yaml の `extension_modules` に並べなくても常に有効です。中
 
 ## 有効化
 
-設定は要りません。起動時にコアが常に読み込み（読み込む拡張の先頭に入ります）、`repo_path`
+notes はビルトイン拡張で、何も置かなくても常に読み込まれます（無効にはできません）。
+設定を既定値から変えるときだけ、`${CONFIG_ROOT}/extensions/notes/extension.yaml` を置いて `config:` に
+書きます。同梱の雛形をコピーするのが簡単です（[拡張の読み込み](extensions.md#拡張の読み込み)）。
+`extension.yaml` に `enabled: false` や `module` を書くと起動時に落ちます。
+
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+cp -r "$LILLA_CORE/extensions/notes/config_template" "$CONFIG_ROOT/extensions/notes"
+```
+
+起動時に `repo_path`
 （既定 `/app/data/notes.git`）のリポジトリを開きます。パスが無いか空のディレクトリなら、`main`
 ブランチを持つ bare リポジトリを作り、OS が作る不要ファイル（`.DS_Store`・`Thumbs.db`・`desktop.ini`）を
 無視するルートの `.gitignore` を最初のコミットとして入れます（既存のリポジトリを開いたときは何も
 足しません）。MongoDB は使いません。保存先
-`get_file_storage("notes")` とダッシュボードの「ノート」画面も常に使えます。そのため、ほかの拡張は
-`requires` を書かずに notes がある前提で使えます。
+`get_file_storage("notes")` とダッシュボードの「ノート」画面も使えるようになります。
 
-実装は `Extension` 契約で書かれた拡張（`name = "notes"`）で、パッケージは公式拡張パックと同じ
-`lilla_core.extensions.notes` に置いていますが、`files` や Google 系のように並べたときだけ有効になる
-拡張ではありません。
+notes は常に読み込まれるため、ほかの拡張は保存先 `notes` があるものとして使えます。依存を明示したい
+拡張は `requires = ("notes",)` を宣言します（[`memory`](memory.md) がそうしています）。
 
 ### リポジトリの置き場所
 
@@ -44,7 +52,7 @@ services:
 ```
 
 リポジトリを開けない（書き込めない・ファイルを指している・空でない Git 以外のディレクトリ・
-作業ツリーのあるリポジトリ）ときも、notes は標準機能なのでボット全体は止めず、ERROR ログを出して
+作業ツリーのあるリポジトリ）ときも、ノート以外の機能まで使えなくしないようボット全体は止めず、ERROR ログを出して
 起動を続けます。ノートの読み書きはそのつど開き直し、開けなければその操作だけが失敗します。
 
 リポジトリはふつうの Git リポジトリなので、`git log` で履歴を見たりできます。中身の取り出し・
@@ -60,39 +68,35 @@ Git 版は移行の仕組みを持たず、これらのコレクションは読�
 
 ### 以前の構成からの移行
 
-以前は拡張の一覧に `notes`（または `lilla_core.extensions.notes`）を並べて有効にしていました。
-`extension_modules` に書いてあっても起動は失敗せず、二重には読み込みません。その項目を読み飛ばし、次の警告を出します。
-
-```text
-Extension module 'notes' is now a built-in feature and is always loaded; skipping it. Remove it from extension_modules in lilla.yaml.
-```
-
-警告が出たら `extension_modules` から notes を外してください。設定（`extensions.notes`）は
-そのまま使えます。
+以前の notes は標準機能で、`lilla.yaml` に何も書かなくても常に読み込まれ、設定は `lilla.yaml` の
+`extensions.notes` に書いていました。今も常に読み込まれますが、設定は `${CONFIG_ROOT}/extensions/notes/extension.yaml` に
+書きます。`extensions.notes` に書いていた項目は、その `extension.yaml` の `config:` へ移して
+ください（`lilla.yaml` に `extensions:` が残っていると起動時に落ちます）。
 
 ## 設定
 
-設定は任意で、節ごと省略できます。
+`extensions/notes/extension.yaml` の `config:` に書きます。項目はどれも任意で、`config:` ごと（ディレクトリごと）省略できます。
+`extension.yaml` に `enabled: false` や `module` を書くと起動時に落ちます。
 
 ```yaml
-extensions:
-  notes:
-    # 1 ファイルの本文の上限（文字数。既定 1000000、最大 3000000）。
-    max_content_chars: 1000000
-    # notes_read で一度に返す最大の文字数（既定 100000）。
-    max_read_chars: 100000
-    # ノートを保存する bare Git リポジトリ（絶対パス。既定 /app/data/notes.git）。
-    repo_path: /app/data/notes.git
-    # 1 回の書き込みでこの行数以上が消えたら知らせる（既定 50）。
-    deletion_alert_lines: 50
+# ${CONFIG_ROOT}/extensions/notes/extension.yaml
+config:
+  # 1 ファイルの本文の上限（文字数。既定 1000000、最大 3000000）。
+  max_content_chars: 1000000
+  # notes_read で一度に返す最大の文字数（既定 100000）。
+  max_read_chars: 100000
+  # ノートを保存する bare Git リポジトリ（絶対パス。既定 /app/data/notes.git）。
+  repo_path: /app/data/notes.git
+  # 1 回の書き込みでこの行数以上が消えたら知らせる（既定 50）。
+  deletion_alert_lines: 50
 ```
 
 | 設定 | 内容 |
 |------|------|
-| `extensions.notes.max_content_chars` | 1 ファイルの本文の上限（文字数）。超える書き込み（追記は追記後の合計）は断る |
-| `extensions.notes.max_read_chars` | `llm_notes_read` で一度に返す最大の文字数 |
-| `extensions.notes.repo_path` | ノートを保存する bare Git リポジトリのディレクトリ（絶対パスのみ） |
-| `extensions.notes.deletion_alert_lines` | 1 回の書き込みで消える行がこの数以上なら、エラー通知チャンネルへ知らせる（1 以上。書き込みは止めない） |
+| `config.max_content_chars` | 1 ファイルの本文の上限（文字数）。超える書き込み（追記は追記後の合計）は断る |
+| `config.max_read_chars` | `llm_notes_read` で一度に返す最大の文字数 |
+| `config.repo_path` | ノートを保存する bare Git リポジトリのディレクトリ（絶対パスのみ） |
+| `config.deletion_alert_lines` | 1 回の書き込みで消える行がこの数以上なら、エラー通知チャンネルへ知らせる（1 以上。書き込みは止めない） |
 
 以前の `history_retention_days` は廃止しました（履歴は Git のコミットとして残り、期限で消えません）。
 残っていると、消すよう案内するメッセージで起動時に落ちます。

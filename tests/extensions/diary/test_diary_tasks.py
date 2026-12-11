@@ -300,6 +300,7 @@ class TestLoading:
         """差分を重ねても `diary` 拡張のタスクのままで、`type` と省略項目は同梱・既定値のまま。"""
         tools_dir = config_root / "extensions" / "diary" / "tools"
         tools_dir.mkdir(parents=True)
+        (tools_dir.parent / "extension.yaml").write_text("", encoding="utf-8")
         (tools_dir / "task_hearing_diary.yaml").write_text(
             'schedule: "0 5 * * *"\n'
             "available_tools:\n"
@@ -328,6 +329,7 @@ class TestLoading:
         """差分に `enabled: false` を書くとロードされない。"""
         tools_dir = config_root / "extensions" / "diary" / "tools"
         tools_dir.mkdir(parents=True)
+        (tools_dir.parent / "extension.yaml").write_text("", encoding="utf-8")
         (tools_dir / "task_hearing_diary.yaml").write_text("enabled: false\n", encoding="utf-8")
 
         assert set(self._load(config_root)) == {"task_write_diary"}

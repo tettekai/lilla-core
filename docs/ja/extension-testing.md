@@ -41,13 +41,16 @@ fixture は 2 つ（どちらも function scope）です。
 pytest が無い環境や、もっと細かく制御したい場合はヘルパーを直接使えます。
 
 ```python
-from lilla_core.testing import use_extensions, write_minimal_lilla_yaml
+from lilla_core.testing import (
+    use_extensions,
+    write_extension_yaml,
+    write_minimal_lilla_yaml,
+)
 
 
 def test_section(tmp_path):
-    write_minimal_lilla_yaml(
-        tmp_path, extra={"extensions": {"habits": {"channel": "habits-test"}}}
-    )
+    write_minimal_lilla_yaml(tmp_path)
+    write_extension_yaml(tmp_path, "habits", {"channel": "habits-test"})
 
     with use_extensions(extension, config_root=tmp_path) as cfg:
         assert cfg.extensions.habits.channel == "habits-test"
@@ -59,4 +62,13 @@ def test_section(tmp_path):
 コアが必須にしている項目（`discord.my_user_id` と、`llm.default` に対応する
 `llm.providers.<名前>`、ツール無しの `tools.sets.main: []`。あわせて日付が OS のタイムゾーンに左右されないよう
 `ui.timezone: Asia/Tokyo`）を書き、`extra` を同じネストで深いマージして重ねます
-（拡張が必須にしているセクション用）。戻り値は書き出したパスです。
+（コア確定の節を足したいとき用）。戻り値は書き出したパスです。`extra` に
+`extensions` / `extension_modules` を渡すと `ValueError` になります（拡張の設定は
+`lilla.yaml` には書けないため）。
+
+`write_extension_yaml(config_root, name, config=None, *, module=None, enabled=None)` は
+`config_root/extensions/<name>/extension.yaml` を書き出します。`config` が拡張の設定
+（`cfg.extensions.<節名>` になるもの）で、`module` / `enabled` は渡したときだけ書きます。
+どれも渡さなければ空のファイルになり、すべて既定値で読み込まれます。
+`use_extensions()` は `config_root`（省略時は `CONFIG_ROOT`）の `extensions/` から
+登録した拡張の `config` を読んで合成します。

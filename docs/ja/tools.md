@@ -31,6 +31,9 @@
 
 同梱した YAML の値を変えたいときは、`${CONFIG_ROOT}/extensions/<拡張名>/tools/` に同じ stem の
 YAML を置きます。ファイルには **変えたいキーだけ** を書き、同梱分へトップレベルのキー単位で重ねます。
+`extensions/<拡張名>/` はその拡張を読み込むディレクトリそのもので、`extension.yaml` も必要です
+（[拡張の読み込み](extensions.md#拡張の読み込み)）。`extension.yaml` で `enabled: false` にした
+拡張の `tools/` は見ません。
 
 ```yaml
 # ${CONFIG_ROOT}/extensions/notes/tools/llm_notes_write.yaml（type は書かなくてよい）
@@ -46,7 +49,7 @@ enabled: false
   - `${CONFIG_ROOT}/tools` に、拡張が同梱したツールと同じ stem の YAML がある（上書きは
     `extensions/<拡張名>/tools/` に置きます）
   - `extensions/<拡張名>/tools/` に、その拡張が同梱していない stem の YAML がある
-  - `extensions/` の下に、ロードしていない拡張の名前のディレクトリがある
+  - `extensions/` の下に、`extension.yaml` の無いディレクトリがある
   - YAML の構文が壊れている・トップレベルが辞書でない
 - 書いたキーをそのツールが受け付けるか（綴りや値の妥当性）は検査しません。ツールが受け付けない
   キーや値を書いたときの動作は保証しません。上書きは同梱ツールの中身を理解したうえで使う

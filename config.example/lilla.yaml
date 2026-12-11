@@ -2,11 +2,9 @@
 # 展開される）。`dir:` はディレクトリ内の .md / .txt をファイル名昇順で連結する。
 # 下はすべて既定値（未設定なら `{config_root}/prompt/<種類>` を読む）。ディレクトリや
 # ファイルが無ければ空のプロンプトとして扱い、起動は落ちない。
-# 読み込む拡張モジュールの import パス（公式拡張パックは短縮名でもよい）。ロード順はコアが
-# 各拡張の `requires` から決めるため、書く順番は問わない。省略すると標準機能（notes / memory）だけ。
-# extension_modules:
-#   - google_oauth
-#   - google_calendar
+# 拡張はここではなく、拡張ごとに ${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml を置いて
+# 有効にする（ビルトインの notes / memory は常に読み込み、設定を変えるときだけ置く）。`extension_modules` とトップレベルの `extensions:` は
+# 廃止したため、書くと起動時に落ちる。ひな形は各公式拡張パッケージの config_template/ にある。
 
 prompt:
   system: dir:${config_root}/prompt/system
@@ -172,17 +170,3 @@ http:
   port: 8080
   # CORS を許可するオリジン。空（既定）なら CORS ヘッダーを付けない。"*" で全許可
   cors_allowed_origins: []
-
-# 拡張が申告した節は、トップレベルではなく `extensions:` の下に置く。
-# 下は公式拡張パック（extension_modules に google_oauth / google_calendar を
-# 並べたとき）の例。ロードしていない拡張の節を
-# 残すと起動時に落ちるため、使わないならコメントアウトのままにする。
-# extensions:
-#   google_oauth:
-#     client_id: "xxxxxxxx.apps.googleusercontent.com"
-#     # Google Cloud の「承認済みのリダイレクト URI」と一致させる（ダッシュボードのポートに載る）。
-#     redirect_uri: http://localhost:8765/oauth/google-oauth/callback
-#   google_calendar:
-#     calendars:
-#       - id: primary
-#         friendly_name: 個人のカレンダー

@@ -1,0 +1,12 @@
+# notes 拡張の設定（${CONFIG_ROOT}/extensions/notes/extension.yaml）。
+# notes はビルトイン拡張で常に読み込まれる。このディレクトリは設定を変えるときだけ置く。
+# 項目はすべて既定値があり、config ごと省略できる。enabled: false / module は書けない（起動時に落ちる）。
+config:
+  # ノートを保存する bare Git リポジトリのディレクトリ（絶対パス）。無ければ起動時に作る
+  repo_path: /app/data/notes.git
+  # 1 ファイルの本文の上限（文字数。最大 3000000）
+  max_content_chars: 1000000
+  # 一度に返す本文の上限（文字数）
+  max_read_chars: 100000
+  # 1 回の書き込みで消える行がこの数以上ならエラー通知チャンネルへ知らせる
+  deletion_alert_lines: 50

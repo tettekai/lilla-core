@@ -26,16 +26,16 @@ class GoogleOAuthExtension(Extension):
 1 つの拡張が足せるセクションのモデルは **1 つだけ** で、節名は自分では書きません。
 キーは `name` のハイフンをアンダースコアに置き換えたものです（`google-oauth` →
 `google_oauth`。ハイフンの無い名前はそのまま）。複数の設定のまとまりを持ちたいときは、
-その 1 つのモデルの子として並べてください。拡張のセクションは `lilla.yaml` の
-トップレベルではなく、コア確定の `extensions:` の下に置きます。コアが後からトップレベルに
-節を足しても、拡張の名前と衝突しません。
+その 1 つのモデルの子として並べてください。
+
+値は `lilla.yaml` ではなく、その拡張の `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` の
+`config:` に書きます（[拡張の読み込み](extensions.md#拡張の読み込み)）。`lilla.yaml` に書くのは
+コア確定の節だけです。
 
 ```yaml
-dashboard:
-  port: 8765
-extensions:
-  google_oauth:
-    client_id: ...
+# ${CONFIG_ROOT}/extensions/google-oauth/extension.yaml
+config:
+  client_id: ...
 ```
 
 ## 読み出し
@@ -54,17 +54,20 @@ client_id = get_section("google-oauth", GoogleConfig).client_id
 ```
 
 引数には拡張の `name` を渡します（節名をそのまま渡しても構いません）。探すのは
-`extensions:` の下だけです（コア確定の節は `get_config().ui` のように直接
+`cfg.extensions` の下だけです（コア確定の節は `get_config().ui` のように直接
 読みます）。セクションが申告されていない場合や、値が渡したモデルのインスタンスでない
 場合は `ValueError` になります。名前の綴りを間違えても静かに空を返すことはありません。
 
 ## 合成の規則
 
 - セクションは、モデルが必須フィールドを 1 つでも持てば **必須**、そうでなければ
-  省略可能になります。必須セクションが `lilla.yaml` に無ければ起動時に落ちます
-- `extensions:` の下に未知のキーがあれば起動時に落ちます。外した拡張の節が払い残しの
-  まま気付かれずに残ることを防ぐためです。拡張が 0 個なら `extensions` は空です
-- 申告した節を `extensions:` ではなくトップレベルに書いた場合も起動時に落ちます
+  省略可能になります。必須の項目が `config:` に無ければ起動時に落ちます
+- `config:` に未知のキーがあれば（入れ子のモデルの中も含めて）、場所を示して起動時に
+  落ちます。`config_model()` を持たない拡張に `config:` を書いた場合（空の `{}` は除く）と、
+  ダッシュボードで編集する設定（`settings_model()`）の項目を書いた場合も落ちます
+- `lilla.yaml` の `extensions:` と `extension_modules` は廃止しました。残っていれば、移行先を
+  示して起動時に落ちます（拡張をロードしない運用スクリプトでも同じです）
+- 申告した節を `lilla.yaml` のトップレベルに書いた場合も起動時に落ちます
   （そのままだと無視され、モデルの既定値のまま気付かずに動いてしまうため）。
   コア確定の節と同じ名前のトップレベルキーはコアのものなので対象外です
 - 合成される env フィールドの型は常に `str | None`（既定値 `None`）です。契約が型を

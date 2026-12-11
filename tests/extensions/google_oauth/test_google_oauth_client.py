@@ -43,18 +43,18 @@ class TestFromConfig:
     ) -> None:
         """`extensions.google_oauth` と `env.google_client_secret` から呼び出し側の型で組み立てる。"""
         from lilla_core.repository import credentials_repository
-        from lilla_core.testing import use_extensions, write_minimal_lilla_yaml
+        from lilla_core.testing import (
+            use_extensions,
+            write_extension_yaml,
+            write_minimal_lilla_yaml,
+        )
 
         repo = _make_repo()
         monkeypatch.setattr(credentials_repository, "get_credentials_repo", lambda: repo)
         monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "gc-secret")
-        write_minimal_lilla_yaml(
-            tmp_path,
-            extra={
-                "extensions": {
-                    "google_oauth": {"client_id": "gc-id", "redirect_uri": "http://x/cb"}
-                }
-            },
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(
+            tmp_path, "google-oauth", {"client_id": "gc-id", "redirect_uri": "http://x/cb"}
         )
 
         with use_extensions(google_oauth.extension, config_root=tmp_path):

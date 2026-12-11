@@ -1,7 +1,7 @@
-"""ディスク上の bare Git リポジトリに保存する汎用のノート置き場（標準機能の `notes` 拡張）。
+"""ディスク上の bare Git リポジトリに保存する汎用のノート置き場（公式拡張パックの `notes` 拡張）。
 
-コアの `load_extensions()` が `extension_modules` によらず常に読み込む（`BUILTIN_EXTENSION_MODULES`）。
-パッケージは公式拡張パックと同じ場所にあるが、並べたときだけ有効になる拡張ではない。
+ビルトイン拡張で常に読み込む（無効化できない）。`${CONFIG_ROOT}/extensions/notes/extension.yaml` は
+設定を変えるときだけ置く。`memory` 拡張がこの拡張を `requires` する。
 
 設定なしで使えるテキストの置き場所で、中身は「パス + 本文 + 更新日時」を持つ仮想の
 ファイルシステムで、1 回の書き込みが 1 コミットになる。LLM からは `files` 拡張と同じ形のツール（`llm_notes_list` /
@@ -41,8 +41,8 @@ DEFAULT_DELETION_ALERT_LINES = 50
 #: Git に移して意味がなくなった項目と、その案内。
 _REMOVED_KEYS = {
     "history_retention_days": (
-        "extensions.notes.history_retention_days was removed: notes history is now kept "
-        "as Git commits in extensions.notes.repo_path. Remove the key from lilla.yaml."
+        "history_retention_days was removed: notes history is now kept "
+        "as Git commits in repo_path. Remove the key from config in extensions/notes/extension.yaml."
     ),
 }
 
@@ -100,8 +100,8 @@ class NotesExtension(Extension):
     async def setup(self, ctx: SetupContext) -> None:
         """リポジトリを開く（無ければ `main` を持つ bare リポジトリを作る）。
 
-        notes は標準機能で常に読み込まれるため、開けなくても（書き込めないパス・Git 以外の
-        ディレクトリなど）ボット全体は止めず、ERROR ログを出して起動を続ける。ノートの
+        開けなくても（書き込めないパス・Git 以外のディレクトリなど）ボット全体は止めず、
+        ERROR ログを出して起動を続ける（ノート以外の機能まで使えなくしないため）。ノートの
         読み書きはそのつど開き直し、開けなければその操作だけが失敗する。
         """
         import logging
@@ -132,6 +132,10 @@ class NotesExtension(Extension):
     def locale_dirs(self) -> list[Path]:
         """文言カタログ（このパッケージの `locales/`）を返す。"""
         return [_PACKAGE_DIR / "locales"]
+
+    def config_template_dir(self) -> Path:
+        """`${CONFIG_ROOT}/extensions/<拡張名>/` の雛形（このパッケージの `config_template/`）を返す。"""
+        return Path(__file__).resolve().parent / "config_template"
 
     def default_prompt(self) -> dict[str, str] | None:
         """ノートの書ける場所を LLM へ伝えるデフォルトのプロンプトを返す（`ja` / `en`）。
