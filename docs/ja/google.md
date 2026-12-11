@@ -2,7 +2,7 @@
 
 コアには公式拡張パックとして、Google OAuth2・Google Calendar・Google Drive / Sheets の拡張を同梱しています。
 どれも外部の拡張と同じ `Extension` 契約だけで書かれており、`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を
-置いたときだけ読み込まれます。置かなければ今までどおりコア単体で起動します
+置いたときだけ読み込まれます。置かなければ読み込まれません
 （別パッケージや extras は不要です）。
 
 | import パス | `name` | 役割 |

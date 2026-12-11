@@ -5,7 +5,8 @@
 見て読み込む。`extension.yaml` の `module` が import パスで、省略すると公式拡張パックの
 `lilla_core.extensions.<ディレクトリ名のハイフンをアンダースコアにしたもの>` を使う。
 各モジュールは `Extension` のインスタンスを `extension` 属性として 1 つだけ export する。
-ディレクトリが 1 つも無ければ拡張は 0 個で、コア単体起動になる（常に読み込む拡張は無い）。
+ビルトイン拡張（`BUILTIN_EXTENSIONS`＝`notes` / `memory`）だけは例外で、ディレクトリが無くても常に読み込む。
+ディレクトリが 1 つも無ければ、コアとビルトイン拡張だけで起動する。
 以前の環境変数 `LILLA_EXTENSIONS` と、`lilla.yaml` の `extension_modules` /
 トップレベルの `extensions:` は廃止し、残っていたら起動時に落とす。
 
@@ -2055,8 +2056,9 @@ def _reject_removed_env_var(file_values: dict[str, str | None]) -> None:
 _MIGRATION_HINT = (
     f"Extensions are now loaded from ${{CONFIG_ROOT}}/{EXTENSIONS_DIR}/<extension name>/"
     f"{EXTENSION_YAML} (write the settings under its 'config:'; copy the extension's config "
-    "template to start). The notes and memory extensions are no longer always loaded: "
-    "add their directories too if you use them."
+    "template to start). The built-in notes and memory extensions are still always loaded: "
+    "add their directories only to change their settings (e.g. move extensions.notes into "
+    "extensions/notes/extension.yaml)."
 )
 
 

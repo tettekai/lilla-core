@@ -576,7 +576,7 @@ class TestRemovedSettings:
 
         with pytest.raises(
             ValueError,
-            match=r"(?s)no longer supported.*extensions/<extension name>/extension.yaml.*notes and memory",
+            match=r"(?s)no longer supported.*extensions/<extension name>/extension.yaml.*built-in notes and memory extensions are still always loaded",
         ):
             ext_module.load_extensions()
 

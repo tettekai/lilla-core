@@ -65,16 +65,14 @@ OS 環境変数が `.env` より優先されます。
 ## 拡張を読み込んで起動する
 
 拡張は、`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を置いたものだけが読み込まれます
-（1 つも置かなければコア単体で起動します）。ノート置き場（[`notes`](notes.md)）とメモリ
-（[`memory`](memory.md)）も同じで、使うならディレクトリを置きます。公式拡張パックの拡張は
-同梱の雛形をコピーして始められます。
+（1 つも置かなければ、コアとビルトイン拡張だけで起動します）。ノート置き場（[`notes`](notes.md)）と
+メモリ（[`memory`](memory.md)）はビルトイン拡張で、ディレクトリを置かなくても常に読み込まれます
+（設定を変えるときだけ置きます）。ほかの公式拡張パックの拡張は、同梱の雛形をコピーして始められます。
 
 ```bash
 LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
 mkdir -p "$CONFIG_ROOT/extensions"
-for name in notes memory; do
-  cp -r "$LILLA_CORE/extensions/$name/config_template" "$CONFIG_ROOT/extensions/$name"
-done
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
 ```
 
 自作の拡張は、`module` に import パスを書きます。

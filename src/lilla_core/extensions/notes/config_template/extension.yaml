@@ -1,5 +1,6 @@
 # notes 拡張の設定（${CONFIG_ROOT}/extensions/notes/extension.yaml）。
-# 項目はすべて既定値があり、config ごと省略できる（このファイルは空でもよい）。
+# notes はビルトイン拡張で常に読み込まれる。このディレクトリは設定を変えるときだけ置く。
+# 項目はすべて既定値があり、config ごと省略できる。enabled: false / module は書けない（起動時に落ちる）。
 config:
   # ノートを保存する bare Git リポジトリのディレクトリ（絶対パス）。無ければ起動時に作る
   repo_path: /app/data/notes.git

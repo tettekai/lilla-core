@@ -1,3 +1,4 @@
 # memory 拡張の設定（${CONFIG_ROOT}/extensions/memory/extension.yaml）。
 # このファイルに書く項目は無い（設定はダッシュボードで編集する）。空のままでよい。
-# notes 拡張も置く必要がある。
+# memory と notes はビルトイン拡張で常に読み込まれるため、このディレクトリは置かなくてよい。
+# 置く場合も enabled: false / module は書けない（起動時に落ちる）。
