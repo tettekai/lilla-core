@@ -14,8 +14,8 @@
 
 ## 有効化
 
-notes と同じ **標準機能** で、`LILLA_EXTENSIONS` に並べなくても常に読み込まれます
-（`LILLA_EXTENSIONS` に `memory` / `lilla_core.extensions.memory` が残っていたら、WARNING を出して
+notes と同じ **標準機能** で、`extension_modules` に並べなくても常に読み込まれます
+（`extension_modules` に `memory` / `lilla_core.extensions.memory` を書いていたら、WARNING を出して
 読み飛ばします）。会話で使うかどうかは、ダッシュボードの設定 `use_in_conversation`（既定はオン）で
 決めます。
 

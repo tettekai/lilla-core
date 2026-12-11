@@ -1,16 +1,17 @@
 """拡張（`Extension`）の基底クラスと、そのロード・参照 API。
 
-コア（`lilla_core`）は拡張モジュールを直接 import せず、環境変数
-`LILLA_EXTENSIONS`（カンマ区切りの import パス）が指すモジュールを
+コア（`lilla_core`）は拡張モジュールを直接 import せず、`lilla.yaml` の
+トップレベル `extension_modules`（import パスのリスト）が指すモジュールを
 `load_extensions()` で読み込む。各モジュールは `Extension` のインスタンスを
 `extension` 属性として 1 つだけ export する。未設定・空なら 0 個で、
-コア単体起動になる。`.` を含まない項目（例: `google_oauth`）はそのまま
+コア単体起動になる。以前の環境変数 `LILLA_EXTENSIONS` は廃止し、残っていたら
+起動時に落とす。`.` を含まない項目（例: `google_oauth`）はそのまま
 import できなければ公式拡張パック（`lilla_core.extensions.google_oauth`）を
 補ってもう一度だけ試す短縮名記法にも対応する（`_import_extension_module()`）。
 
 `BUILTIN_EXTENSION_MODULES` に挙げた拡張（ノート置き場 `notes` とメモリ `memory`）は標準機能で、
-`LILLA_EXTENSIONS` に並べなくても `load_extensions()` が常に先頭へ読み込む。
-`LILLA_EXTENSIONS` に残っていたら、二重登録にせず警告して読み飛ばす。
+`extension_modules` に並べなくても `load_extensions()` が常に先頭へ読み込む。
+`extension_modules` に書かれていたら、二重登録にせず警告して読み飛ばす。
 
 `Extension` は Adapter 型で、全メソッドに「何もしない」デフォルトがある。
 拡張は使うものだけをオーバーライドする。
@@ -23,8 +24,9 @@ import できなければ公式拡張パック（`lilla_core.extensions.google_o
 重複は衝突とみなさず、拡張側が優先される。
 
 拡張どうしの依存は宣言的に書く。`requires` に依存する拡張の `name` を並べると、
-その拡張がロード済みで、かつ `LILLA_EXTENSIONS` 上で自分より前に並んでいることを
-ロード時に検証する（自動並べ替えはしない）。他の拡張が提供する秘匿フィールド・
+`load_extensions()` が依存先を先にロードするよう並べ替える（依存関係で前後が
+決まらない拡張どうしは書いた順のまま）。依存先がロードされていない・循環している
+場合はロード時に落とす。他の拡張が提供する秘匿フィールド・
 ツール実行 context キーを読むだけなら、`required_env_fields()` /
 `required_tool_context_keys()` で「誰かが提供していること」を検証させる（他の拡張の
 YAML セクションを読む依存は `requires` で表す）。汎用の `validate()` フックは持たず、
@@ -38,7 +40,7 @@ YAML セクションを読む依存は `requires` で表す）。汎用の `vali
 節はコア確定のトップレベル節とは別の `extensions:` の下に置かれ
 （`get_config().extensions.<節名>`）、コアが後から節を確定しても衝突しない。ホストが `AppConfig` のサブクラスを
 書いて import 副作用で `set_config()` する仕組みは使わない（呼んでも合成結果で
-上書きされる）。そのため `LILLA_EXTENSIONS` の並び順は設定の合成に影響しない。
+上書きされる）。そのためロード順は設定の合成に影響しない。
 
 観測用ダッシュボードへの差し込みは `dashboard_*()` の 4 メソッドで申告する。
 経路の識別子は `name` ただ 1 つで、ハッシュ・API 接頭辞・公開コールバック・
@@ -52,7 +54,7 @@ YAML セクションを読む依存は `requires` で表す）。汎用の `vali
 （Bearer）で、パスに接頭辞の制約は無い。コアのルートや他の拡張と同じメソッド・
 パスを申告したらロード時に落とす。
 
-`LILLA_EXTENSIONS` に並べたモジュールは同一プロセスで動く **信頼コード**
+`extension_modules` に並べたモジュールは同一プロセスで動く **信頼コード**
 であり、サンドボックスではない。
 """
 from __future__ import annotations
@@ -63,6 +65,7 @@ import logging
 import os
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -76,10 +79,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: 拡張モジュールの import パスを並べる環境変数名（カンマ区切り）。
-EXTENSIONS_ENV_VAR = "LILLA_EXTENSIONS"
+#: 拡張モジュールの import パスを並べる `lilla.yaml` のトップレベルのキー。
+EXTENSION_MODULES_KEY = "extension_modules"
 
-#: `LILLA_EXTENSIONS` によらず `load_extensions()` が常に読み込む標準機能のモジュール。
+#: 廃止した環境変数名。OS 環境変数か `.env` に残っていたら `load_extensions()` が落とす。
+_REMOVED_EXTENSIONS_ENV_VAR = "LILLA_EXTENSIONS"
+
+#: `extension_modules` の事前読み込みで `.env` を探す場所と、`CONFIG_ROOT` の既定値。
+#: `core/config.py`（`AppConfig.model_config.env_file` / `EnvConfig.config_root`）と揃える。
+_DOTENV_FILE = ".env"
+_DEFAULT_CONFIG_ROOT = "/app/config"
+
+#: `extension_modules` によらず `load_extensions()` が常に読み込む標準機能のモジュール。
 #: 実装は公式拡張パックと同じ `Extension` 契約で書かれており、コア本体はモジュールを
 #: 直接 import せず、ここに挙げた import パスを文字列で読む。
 BUILTIN_EXTENSION_MODULES: tuple[str, ...] = (
@@ -90,7 +101,7 @@ BUILTIN_EXTENSION_MODULES: tuple[str, ...] = (
 #: 各拡張モジュールが `Extension` インスタンスを export する属性名。
 EXTENSION_ATTR = "extension"
 
-#: `LILLA_EXTENSIONS` の短縮名（`.` を含まないモジュール名）を解決するときに補う接頭辞。
+#: `extension_modules` の短縮名（`.` を含まないモジュール名）を解決するときに補う接頭辞。
 #: 公式拡張パック（`src/lilla_core/extensions/`）だけが対象で、第三者パックには適用しない。
 _OFFICIAL_EXTENSION_PACKAGE_PREFIX = "lilla_core.extensions."
 
@@ -443,9 +454,9 @@ class Extension:
     #: 拡張はロード時に fail-fast する（古い契約のまま動いて起動後に壊れるのを防ぐ）。
     api_version: int = EXTENSION_API_VERSION
 
-    #: 依存する拡張の `name` のタプル。ここに並べた拡張がロードされていない、または
-    #: `LILLA_EXTENSIONS` 上で自分より後ろに並んでいる場合はロード時に fail-fast する。
-    #: コアは順序を並べ替えないため、利用者が正しい順に並べる。
+    #: 依存する拡張の `name` のタプル。`load_extensions()` はここに並べた拡張を自分より
+    #: 先にロードするよう並べ替える。ロードされていない、または循環している場合は
+    #: ロード時に fail-fast する。
     requires: tuple[str, ...] = ()
 
     def display_name(self) -> str | None:
@@ -1128,12 +1139,29 @@ def _validate_required(
                 )
 
 
+def _requires_of(ext: Extension) -> tuple[str, ...]:
+    """拡張の `requires` を検証して返す。
+
+    Raises:
+        ValueError: `requires` が文字列のタプル / リストでない場合。
+    """
+    requires = getattr(ext, "requires", ())
+    if not isinstance(requires, (tuple, list)) or not all(
+        isinstance(name, str) for name in requires
+    ):
+        raise ValueError(
+            f"Extension '{ext.name}' must define 'requires' as a tuple of "
+            f"extension names, got {requires!r}"
+        )
+    return tuple(requires)
+
+
 def _validate_requires(extensions: list[Extension]) -> None:
     """`requires` が指す拡張がロード済みで、かつ自分より前に並んでいることを検証する。
 
-    コアは順序を並べ替えない。`on_message` の連鎖・`setup()` の await 順・
-    `tool_roots()` の探索順は「ロード順」に依存するため、依存先が先に来るよう
-    利用者が `LILLA_EXTENSIONS` を並べる。
+    `on_message` の連鎖・`setup()` の await 順・`tool_roots()` の探索順は「ロード順」に
+    依存する。`load_extensions()` は `_sort_by_requires()` で並べ替えてから登録するため
+    ここは必ず通る。`set_extensions()` を直接呼ぶ場合（テストなど）は渡した順のまま検証する。
 
     Args:
         extensions: ロード順に並んだ拡張のリスト。
@@ -1144,25 +1172,90 @@ def _validate_requires(extensions: list[Extension]) -> None:
     """
     position = {ext.name: index for index, ext in enumerate(extensions)}
     for index, ext in enumerate(extensions):
-        requires = getattr(ext, "requires", ())
-        if not isinstance(requires, (tuple, list)) or not all(
-            isinstance(name, str) for name in requires
-        ):
-            raise ValueError(
-                f"Extension '{ext.name}' must define 'requires' as a tuple of "
-                f"extension names, got {requires!r}"
-            )
-        for name in requires:
+        for name in _requires_of(ext):
             if name not in position:
                 raise ValueError(
                     f"Extension '{ext.name}' requires extension '{name}', "
-                    f"but it is not listed in {EXTENSIONS_ENV_VAR}"
+                    "but it is not loaded"
                 )
             if position[name] >= index:
                 raise ValueError(
                     f"Extension '{ext.name}' requires extension '{name}', "
-                    f"which must be listed before it in {EXTENSIONS_ENV_VAR}"
+                    "which must be loaded before it"
                 )
+
+
+def _sort_by_requires(
+    preloaded: list[Extension], extensions: list[Extension]
+) -> list[Extension]:
+    """`requires` を見て、依存先が先に来るよう `extensions` を並べ替える。
+
+    安定なトポロジカルソートで、依存関係で前後が決まらない拡張どうしは渡した順を保つ
+    （まだ置いていない拡張のうち、依存先がすべて置き済みの最初のものを順に取る）。
+    `preloaded`（標準機能）は並べ替えの対象にせず、置き済みとして扱う。
+
+    `Extension` 以外の要素が混じっていたら並べ替えずにそのまま返す（型の検査と
+    エラーは `set_extensions()` に任せる）。
+
+    Args:
+        preloaded: 先頭に固定して読み込む拡張（標準機能）。
+        extensions: `extension_modules` から読み込んだ拡張（書いた順）。
+
+    Returns:
+        並べ替えた `extensions`（`preloaded` は含まない）。
+
+    Raises:
+        ValueError: `requires` の形が不正な場合、依存先がロードされていない場合、
+            または `requires` が循環している場合（どちらも関係する拡張名を含む）。
+    """
+    if not all(isinstance(ext, Extension) for ext in [*preloaded, *extensions]):
+        return list(extensions)
+
+    known = {ext.name for ext in [*preloaded, *extensions]}
+    requires = {id(ext): _requires_of(ext) for ext in extensions}
+    for ext in extensions:
+        missing = [name for name in requires[id(ext)] if name not in known]
+        if missing:
+            raise ValueError(
+                f"Extension '{ext.name}' requires extension(s) "
+                f"{', '.join(repr(name) for name in missing)}, but they are not loaded. "
+                f"Add them to '{EXTENSION_MODULES_KEY}' in lilla.yaml"
+            )
+
+    placed = {ext.name for ext in preloaded}
+    pending = list(extensions)
+    ordered: list[Extension] = []
+    while pending:
+        ready = next(
+            (ext for ext in pending if all(name in placed for name in requires[id(ext)])),
+            None,
+        )
+        if ready is None:
+            raise ValueError(
+                f"Extension 'requires' has a cycle: {_describe_cycle(pending, requires)}"
+            )
+        pending.remove(ready)
+        ordered.append(ready)
+        placed.add(ready.name)
+    return ordered
+
+
+def _describe_cycle(
+    pending: list[Extension], requires: dict[int, tuple[str, ...]]
+) -> str:
+    """置けずに残った拡張から循環を 1 つたどり、`a -> b -> a` の形で返す。
+
+    残った拡張はどれも未配置の依存先を持つため、先頭から「未配置の最初の依存先」を
+    たどれば必ずどこかで同じ拡張に戻る。
+    """
+    by_name = {ext.name: ext for ext in pending}
+    path: list[str] = []
+    current = pending[0]
+    while current.name not in path:
+        path.append(current.name)
+        current = next(by_name[name] for name in requires[id(current)] if name in by_name)
+    cycle = path[path.index(current.name):]
+    return " -> ".join([*cycle, current.name])
 
 
 def _validate_dashboard_routes(
@@ -1219,7 +1312,7 @@ def _collect_dashboard(
     """全拡張のダッシュボード申告を集め、経路を導出して検証する。
 
     経路の導出規則はコアだけが持ち、ホストは戻り値を読むだけにする。並び順は
-    ロード順（`LILLA_EXTENSIONS` の並び）。
+    ロード順（`load_extensions()` が `requires` で並べ替えた順）。
 
     Args:
         extensions: ロード順に並んだ拡張のリスト。
@@ -1613,7 +1706,7 @@ def reset_extensions() -> None:
 
 
 def _names_builtin_module(module_path: str) -> bool:
-    """`LILLA_EXTENSIONS` の 1 項目が標準機能のモジュールを指すか（短縮名も含む）を返す。"""
+    """`extension_modules` の 1 項目が標準機能のモジュールを指すか（短縮名も含む）を返す。"""
     candidates = {module_path}
     if "." not in module_path:
         candidates.add(f"{_OFFICIAL_EXTENSION_PACKAGE_PREFIX}{module_path}")
@@ -1634,7 +1727,7 @@ def _extension_of(module: ModuleType, module_path: str) -> Any:
 
 
 def _import_extension_module(module_path: str) -> ModuleType:
-    """`LILLA_EXTENSIONS` の 1 項目を、公式拡張パックの短縮名にも対応して import する。
+    """`extension_modules` の 1 項目を、公式拡張パックの短縮名にも対応して import する。
 
     次の順で解決する。
 
@@ -1650,7 +1743,7 @@ def _import_extension_module(module_path: str) -> ModuleType:
     見つからない」場合に限る）。
 
     Args:
-        module_path: `LILLA_EXTENSIONS` に書かれた import パス 1 件。
+        module_path: `extension_modules` に書かれた import パス 1 件。
 
     Returns:
         import できたモジュール。
@@ -1668,28 +1761,100 @@ def _import_extension_module(module_path: str) -> ModuleType:
         )
 
 
-def load_extensions(spec: str | None = None) -> list[Extension]:
-    """`LILLA_EXTENSIONS` が指すモジュールを import して拡張を登録する。
+def _dotenv_file_values() -> dict[str, str | None]:
+    """カレントディレクトリの `.env` を読んで返す（無ければ空）。
+
+    `core/config.py` を import すると拡張より先にコアのモジュールが読まれてしまうため、
+    `EnvConfigSettingsSource` と同じファイルを python-dotenv で直接読む。
+    """
+    from dotenv import dotenv_values
+
+    path = Path(_DOTENV_FILE)
+    if not path.is_file():
+        return {}
+    return dotenv_values(path, encoding="utf-8")
+
+
+def _reject_removed_env_var(file_values: dict[str, str | None]) -> None:
+    """廃止した `LILLA_EXTENSIONS` が OS 環境変数か `.env` に残っていたら落とす（空でも）。
+
+    黙って無視すると、移し忘れた拡張が読み込まれないまま起動してしまうため。
+    """
+    if _REMOVED_EXTENSIONS_ENV_VAR in os.environ or _REMOVED_EXTENSIONS_ENV_VAR in file_values:
+        raise ValueError(
+            f"The {_REMOVED_EXTENSIONS_ENV_VAR} environment variable is no longer supported. "
+            f"Move the list of extension modules to '{EXTENSION_MODULES_KEY}' in lilla.yaml "
+            f"(a YAML list of import paths) and remove {_REMOVED_EXTENSIONS_ENV_VAR} "
+            "from the environment and .env"
+        )
+
+
+def _lilla_yaml_path(file_values: dict[str, str | None]) -> Path:
+    """`CONFIG_ROOT/lilla.yaml` のパスを返す。
+
+    `CONFIG_ROOT` は `EnvConfigSettingsSource` と同じく OS 環境変数を `.env` より
+    優先し、どちらにも無ければ既定の `/app/config` を使う。
+    """
+    raw = os.environ.get("CONFIG_ROOT", file_values.get("CONFIG_ROOT"))
+    return Path(raw if raw is not None else _DEFAULT_CONFIG_ROOT) / "lilla.yaml"
+
+
+def _read_extension_modules(path: Path) -> list[str]:
+    """`lilla.yaml` から `extension_modules` だけを取り出す。
+
+    設定の合成（`compose_config()`）より前、拡張の import より前に読む必要があるため、
+    `yaml.safe_load` で直接読む（ファイル全体はあとで `compose_config()` がもう一度読む）。
+    ファイルが無い・キーが無いときは空のリストを返す。
+
+    Raises:
+        ValueError: `extension_modules` が空でない文字列のリストでない場合。
+    """
+    import yaml
+
+    if not path.is_file():
+        return []
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or EXTENSION_MODULES_KEY not in data:
+        return []
+    modules = data[EXTENSION_MODULES_KEY]
+    if not isinstance(modules, list) or not all(
+        isinstance(item, str) and item.strip() for item in modules
+    ):
+        raise ValueError(
+            f"'{EXTENSION_MODULES_KEY}' in {path} must be a list of non-empty strings "
+            f"(import paths of extension modules), got {modules!r}"
+        )
+    return [item.strip() for item in modules]
+
+
+def load_extensions(modules: Sequence[str] | None = None) -> list[Extension]:
+    """`lilla.yaml` の `extension_modules` が指すモジュールを import して拡張を登録する。
 
     登録のあと、拡張が申告した YAML セクションと秘匿フィールドを
     `compose_config()` で `AppConfig` へ合成し、`set_config()` でプロセスの設定に
-    据える。`LILLA_EXTENSIONS` が空でも標準機能の拡張（後述）は載る。
+    据える。`extension_modules` が無い・空でも標準機能の拡張（後述）は載る。
 
     コアの他の初期化（`get_config()` / コマンド・ツールのロード）より前に
     呼ぶこと。ここで組んだ設定インスタンスを以降の `get_config()` が返すため。
+    `extension_modules` の読み込みも、拡張より先にコアのモジュールを import しないよう
+    `core/config.py` を使わずに行う（`CONFIG_ROOT` の解決規則は同じ）。
 
     `.` を含まない短縮名（例: `google_oauth`）は、そのまま import できなければ
     `lilla_core.extensions.` を補ってもう一度だけ import を試みる
     （`_import_extension_module`）。公式拡張パック向けの短縮記法で、`.` を含む
     パス（第三者パックや、すでにフルパスで書いた公式拡張）には適用しない。
 
-    `BUILTIN_EXTENSION_MODULES` の拡張（標準機能のノート置き場 `notes` とメモリ `memory`）は `spec` に
-    よらず常に先頭へ読み込む（他の拡張が `requires` で依存しても並び順を気にせずに
-    済むため）。`spec` に同じ拡張が書かれていたら（短縮名・フルパスのどちらでも）、
-    二重登録で落とさずに WARNING を出して読み飛ばす。
+    ロード順は、書いた順ではなく `requires` で決める（`_sort_by_requires()`。依存先が
+    先、依存関係で前後が決まらないものは書いた順）。
+
+    `BUILTIN_EXTENSION_MODULES` の拡張（標準機能のノート置き場 `notes` とメモリ `memory`）は
+    一覧によらず常に先頭へ読み込む。一覧に同じ拡張が書かれていたら（短縮名・フルパスの
+    どちらでも）、二重登録で落とさずに WARNING を出して読み飛ばす。
 
     Args:
-        spec: カンマ区切りの import パス。`None` なら `LILLA_EXTENSIONS` を読む。
+        modules: 読み込む拡張モジュールの import パスのリスト。`None` なら
+            `lilla.yaml` の `extension_modules` を読む。渡したときは `lilla.yaml` を
+            読まない（テスト・スクリプト向け）。
 
     Returns:
         ロード順に並んだ `Extension` インスタンスのリスト（先頭は標準機能の拡張）。
@@ -1698,20 +1863,28 @@ def load_extensions(spec: str | None = None) -> list[Extension]:
         ImportError: モジュールを import できない場合（短縮名の解決も失敗した場合を含む）。
         AttributeError: モジュールが `extension` 属性を持たない場合。
         TypeError: `extension` が `Extension` インスタンスでない場合。
-        ValueError: 名前または貢献キーが衝突している場合、`requires` の依存が
-            満たされない場合、`required_*()` が誰も提供しない名前を要求した場合、
+        ValueError: 廃止した環境変数 `LILLA_EXTENSIONS` が残っている場合、
+            `extension_modules` が文字列のリストでない場合、名前または貢献キーが
+            衝突している場合、`requires` の依存先が無い・循環している場合、
+            `required_*()` が誰も提供しない名前を要求した場合、
             または `default_prompt()` の形が不正な場合。
         pydantic.ValidationError: 合成後のモデルで設定の検証に失敗した場合。
     """
-    if spec is None:
-        spec = os.environ.get(EXTENSIONS_ENV_VAR, "")
+    file_values = _dotenv_file_values()
+    _reject_removed_env_var(file_values)
+    if modules is None:
+        module_paths = _read_extension_modules(_lilla_yaml_path(file_values))
+    else:
+        if isinstance(modules, str):
+            raise TypeError("modules must be a sequence of import paths, not a string")
+        module_paths = [path.strip() for path in modules if path.strip()]
 
-    module_paths = [part.strip() for part in spec.split(",") if part.strip()]
-    extensions: list[Extension] = [
+    builtins: list[Extension] = [
         _extension_of(importlib.import_module(path), path)
         for path in BUILTIN_EXTENSION_MODULES
     ]
-    builtin_ids = {id(ext) for ext in extensions}
+    builtin_ids = {id(ext) for ext in builtins}
+    listed: list[Extension] = []
     for module_path in module_paths:
         # 標準機能の短縮名・フルパスは import せずに見分ける（短縮名がカレントディレクトリの
         # 同名パッケージなどに解決されて別物を読むのを避けるため）。
@@ -1722,12 +1895,13 @@ def load_extensions(spec: str | None = None) -> list[Extension]:
         if ext is None or id(ext) in builtin_ids:
             logger.warning(
                 "Extension module '%s' is now a built-in feature and is always loaded; "
-                "skipping it. Remove it from %s.",
+                "skipping it. Remove it from %s in lilla.yaml.",
                 module_path,
-                EXTENSIONS_ENV_VAR,
+                EXTENSION_MODULES_KEY,
             )
             continue
-        extensions.append(ext)
+        listed.append(ext)
+    extensions = [*builtins, *_sort_by_requires(builtins, listed)]
 
     # コアの他モジュールより先に拡張モジュールを import させるため、`config` の
     # import は拡張の import が終わったここまで遅らせる。

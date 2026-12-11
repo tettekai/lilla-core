@@ -1,7 +1,8 @@
 """Google OAuth2 の認可・トークン処理だけを受け持つ拡張（公式拡張パックの 1 つ）。
 
-`LILLA_EXTENSIONS` に `lilla_core.extensions.google_oauth` として、それを `requires`
-する拡張（`lilla_core.extensions.google_calendar` など）より前に並べて読み込む。
+lilla.yaml の `extension_modules` に `lilla_core.extensions.google_oauth` として並べて
+読み込む。それを `requires` する拡張（`lilla_core.extensions.google_calendar` など）より先に
+ロードされるよう、コアが並べ替える（書く順番は問わない）。
 Google API を呼ぶ各クライアントはこの拡張が提供する `GoogleOAuthClient`
 （`lilla_core.extensions.google_oauth.client`）を継承し、スコープと `CREDENTIAL_TYPE`
 だけを自分で持つ。どの Google API を使うかはこの拡張の関心事ではないため、

@@ -64,19 +64,44 @@ OS 環境変数が `.env` より優先されます。
 
 ## 拡張を読み込んで起動する
 
-拡張を読み込んで起動する場合は、`LILLA_EXTENSIONS` 環境変数にモジュールの import
-パスをカンマ区切りで指定してください（未指定・空ならコア単体で起動します）。
-モジュールは指定した順に読み込まれます。
+拡張を読み込んで起動する場合は、`lilla.yaml` のトップレベル `extension_modules` に
+モジュールの import パスを 1 行に 1 つずつ並べてください（未指定・空ならコア単体で起動します）。
+ロード順はコアが各拡張の `requires`（依存する拡張）を見て決めるため、書く順番は問いません
+（依存関係で前後が決まらないものは書いた順です）。
+
+```yaml
+extension_modules:
+  - my_extension_package
+  - another_pack
+```
 
 ```bash
-export LILLA_EXTENSIONS=my_extension_package,another_pack
 python -m lilla_core.bot
+```
+
+### 環境変数 `LILLA_EXTENSIONS` からの移行
+
+以前は環境変数 `LILLA_EXTENSIONS` にカンマ区切りで書いていましたが、廃止しました。
+環境変数か `.env` に残っていると（値が空でも）、`extension_modules` へ移すよう案内するエラーで
+起動を止めます。次のように書き換え、`LILLA_EXTENSIONS` は消してください。
+
+```bash
+# 変更前（.env または環境変数）
+LILLA_EXTENSIONS=google_oauth,google_calendar,diary
+```
+
+```yaml
+# 変更後（lilla.yaml）
+extension_modules:
+  - google_oauth
+  - google_calendar
+  - diary
 ```
 
 拡張の書き方は [拡張の基本](extensions.md) を参照してください。公式拡張パック
 （`lilla_core.extensions` 配下）はモジュール名だけの短縮記法でも指定できます
 （[Google OAuth / Google Calendar](google.md#有効化)）。
-標準機能のノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）は `LILLA_EXTENSIONS` に書かなくても常に読み込まれます。
+標準機能のノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）は `extension_modules` に書かなくても常に読み込まれます。
 
 ## テスト
 

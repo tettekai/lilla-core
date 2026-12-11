@@ -21,12 +21,12 @@ class MyExtension(Extension):
 extension = MyExtension()
 ```
 
-作ったモジュールは `LILLA_EXTENSIONS` に並べて読み込みます
+作ったモジュールは `lilla.yaml` の `extension_modules` に並べて読み込みます
 （[インストールと起動](getting-started.md#拡張を読み込んで起動する)）。
 
 標準機能のノート置き場（[`notes`](notes.md)。`name = "notes"`）とメモリ（[`memory`](memory.md)。
-`name = "memory"`）だけは、`LILLA_EXTENSIONS` によらずコアが常に読み込みます（並べた拡張より前に
-入るため、`requires = ("notes",)` を書いても並び順を気にしなくて済みます）。`LILLA_EXTENSIONS` に並べても二重には読み込まず、警告を出して読み飛ばします。
+`name = "memory"`）だけは、`extension_modules` によらずコアが常に読み込みます（並べた拡張より前に
+入ります）。`extension_modules` に並べても二重には読み込まず、警告を出して読み飛ばします。
 
 ## メソッド一覧
 
@@ -57,7 +57,7 @@ extension = MyExtension()
 | `env_fields` | この拡張が `cfg.env` に足す秘匿フィールド |
 | `required_env_fields` | 自分では提供しないが読む `cfg.env` のフィールド |
 | `required_tool_context_keys` | 自分では提供しないが、自分のツールが読むツール context のキー |
-| `requires`（クラス属性） | 依存する拡張の名前。ロード済みで、かつ `LILLA_EXTENSIONS` で自分より前に並んでいる必要がある（[下記](#拡張どうしの依存)） |
+| `requires`（クラス属性） | 依存する拡張の名前。コアがそれらを自分より先にロードするよう並べ替える。ロードされていない・循環しているときは起動時に失敗する（[下記](#拡張どうしの依存)） |
 | `api_version`（クラス属性） | この拡張が書かれた `Extension` 契約のバージョン。既定はコアの現在の `EXTENSION_API_VERSION` で、受け付けない値はロード時に失敗する（[下記](#拡張契約の互換性)） |
 
 ## 衝突ルール
@@ -180,10 +180,14 @@ reply = await run_conversation(
 
 ## 拡張どうしの依存
 
-依存する拡張は、クラス属性 `requires` に名前を並べて宣言します。コアはロード時に、
-それらが **ロード済みで、かつ `LILLA_EXTENSIONS` で自分より前に並んでいる** ことを
-検証します。メッセージフック・`setup()`・ツールルートはロード順に処理されるため、
-コアが並べ替えることはありません。
+依存する拡張は、クラス属性 `requires` に名前を並べて宣言します。コアはロード時に
+`requires` を見て、依存先が先に来るようにロード順を並べ替えます（メッセージフック・
+`setup()`・ツールルートはこの順に処理されます）。そのため `extension_modules` に書く
+順番は問いません。依存関係で前後が決まらない拡張どうしは、書いた順番のままです。
+標準機能（`notes` / `memory`）は常に先頭です。
+
+依存先が `extension_modules` に無い（ロードされていない）とき、または `requires` が
+循環しているときは、関係する拡張の名前を示したエラーで起動を止めます。
 
 ```python
 class GoogleCalendarExtension(Extension):
@@ -197,13 +201,13 @@ class GoogleCalendarExtension(Extension):
         return ["google_client"]
 ```
 
-`requires` は「相手のパックが正しい順でロードされているか」を、`required_*` の各メソッドは
+`requires` は「依存する拡張がロードされているか」を、`required_*` の各メソッドは
 「自分が読む具体的なものを誰かが提供しているか」を検証します。汎用の `validate()` フックは
 持たず、実行時の検査は `setup()` で行ってください。
 
 ## 信頼境界
 
-`LILLA_EXTENSIONS` に並べたモジュールは同一プロセスで動く **信頼コード** です。
+`extension_modules` に並べたモジュールは同一プロセスで動く **信頼コード** です。
 サンドボックスではありません。ツールを読み込むディレクトリも同じ扱いです
 （[ツール契約](tools.md#ツールを読み込むディレクトリの信頼)）。
 

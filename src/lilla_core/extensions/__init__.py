@@ -1,7 +1,7 @@
 """コアに同梱する公式拡張パック（`Extension` を実装した拡張の集まり）。
 
 ここに置く拡張は外部の拡張と同じ `Extension` 契約だけで書かれており、コア本体から
-import されることはない。有効化は利用者が `LILLA_EXTENSIONS` に import パス
+import されることはない。有効化は利用者が lilla.yaml の `extension_modules` に import パス
 （`lilla_core.extensions.google_oauth` など）を並べたときだけで、未指定なら
 今までどおりコア単体（と標準機能の `notes` / `memory`）で起動する。
 
@@ -16,6 +16,6 @@ import されることはない。有効化は利用者が `LILLA_EXTENSIONS` �
 
 `notes`（`name = "notes"`。bare Git リポジトリのノート置き場）と `memory`（`name = "memory"`。メモリ）も
 同じ場所に置いているが、これらは公式拡張パックの拡張ではなく標準機能で、`load_extensions()` が
-`LILLA_EXTENSIONS` によらず常に読み込む（`core/extension.py` の `BUILTIN_EXTENSION_MODULES`。コア本体は import パスを文字列で持つだけで、
+`extension_modules` によらず常に読み込む（`core/extension.py` の `BUILTIN_EXTENSION_MODULES`。コア本体は import パスを文字列で持つだけで、
 モジュールを直接 import しない）。
 """

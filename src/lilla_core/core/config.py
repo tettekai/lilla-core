@@ -1065,6 +1065,10 @@ class AppConfig(BaseSettings):
     env: EnvConfig
 
     # --- lilla.yaml から読み込む構造設定 ---
+    # 読み込む拡張モジュールの import パス（短縮名も可）。実際の読み込みは合成より前に
+    # `core/extension.py` の `load_extensions()` が lilla.yaml から直接読んで行い、
+    # ここでは型の検証と、合成後の設定から一覧を読めるようにするために持つ。
+    extension_modules: list[str] = Field(default_factory=list)
     discord: DiscordConfig
     paths: PathsConfig = PathsConfig()
     mongodb: MongodbConfig = MongodbConfig()
@@ -1084,6 +1088,14 @@ class AppConfig(BaseSettings):
     ui: UiConfig = UiConfig()
     # 拡張が申告した節の置き場。中身は `compose_config()` が合成する（拡張 0 個なら空）。
     extensions: ExtensionsConfig = Field(default_factory=ExtensionsConfig)
+
+    @field_validator("extension_modules")
+    @classmethod
+    def _check_extension_modules(cls, value: list[str]) -> list[str]:
+        """空・空白だけの import パスを落とし、前後の空白を取り除く。"""
+        if any(not item.strip() for item in value):
+            raise ValueError("extension_modules must not contain empty strings")
+        return [item.strip() for item in value]
 
     @model_validator(mode="before")
     @classmethod

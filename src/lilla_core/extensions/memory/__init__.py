@@ -2,7 +2,7 @@
 
 コア本体の会話メモリ（`services/memory_manager.py` の会話履歴・ユーザーメモ・セッション
 メモリ）とは別物で、こちらは「memory 拡張のメモリ」。`notes` と同じ標準機能で、コアの
-`load_extensions()` が `LILLA_EXTENSIONS` によらず常に読み込む（`core/extension.py` の
+`load_extensions()` が `extension_modules` によらず常に読み込む（`core/extension.py` の
 `BUILTIN_EXTENSION_MODULES`）。会話で使うかどうかはダッシュボードの設定
 `use_in_conversation`（既定はオン）で決める。
 

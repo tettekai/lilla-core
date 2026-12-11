@@ -96,7 +96,7 @@ class TestGoogleOAuthComposition:
     def test_loads_from_the_import_path(
         self, oauth_only_config_root: Path, monkeypatch, tmp_path_factory
     ) -> None:
-        """`LILLA_EXTENSIONS` に import パスを書けば `load_extensions()` で読める。"""
+        """import パスを並べれば `load_extensions()` で読める。"""
         from lilla_core.core import extension as ext_mod
         from lilla_core.testing import use_extensions
 
@@ -104,12 +104,11 @@ class TestGoogleOAuthComposition:
 
         core_only_root = tmp_path_factory.mktemp("core_only")
         write_minimal_lilla_yaml(core_only_root)
-        monkeypatch.setenv(ext_mod.EXTENSIONS_ENV_VAR, "lilla_core.extensions.google_oauth")
         # 登録内容と設定を元へ戻すため、拡張 0 個の `use_extensions()` の中でロードする
         # （入口の合成は拡張の節を持たない YAML で行い、ロードの直前に向け直す）。
         with use_extensions(config_root=core_only_root):
             monkeypatch.setenv("CONFIG_ROOT", str(oauth_only_config_root))
-            loaded = ext_mod.load_extensions()
+            loaded = ext_mod.load_extensions(["lilla_core.extensions.google_oauth"])
 
         assert [e.name for e in loaded][len(ext_mod.BUILTIN_EXTENSION_MODULES):] == ["google-oauth"]
 

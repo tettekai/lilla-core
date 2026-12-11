@@ -7,7 +7,7 @@ AI エージェントを構築するための汎用基盤ライブラリ。Disco
 キャラクター設定・特定ドメイン専用のツール（外部サービス連携など）・用途特化の
 HTTP サーバー（機械向けの Bearer API・WebSocket クライアントなど）といった、
 利用者ごとに異なる要素はコアには含めない。そうした要素は `core/extension.py` の
-`Extension` サブクラスと、起動時に読み込む `LILLA_EXTENSIONS` 環境変数を通じて
+`Extension` サブクラスと、起動時に読み込む `lilla.yaml` の `extension_modules`（import パスのリスト）を通じて
 外部から拡張できるようにする（詳細は「拡張（`core/extension.py`）まとめ」節を参照）。
 
 例外は **観測用ダッシュボード** で、これはコアが所有する。見せる中身（会話履歴・
@@ -25,15 +25,15 @@ Bearer 認証・CORS・拡張からのルート登録）だけ。クライアン
 もう 1 つの例外は **公式拡張パック**（`src/lilla_core/extensions/`）で、特定の外部サービス
 連携（Google OAuth / Google Calendar / Google Drive）とコア単体で使える汎用の拡張（ローカルファイル `files`・日記 `diary`）をコアのリポジトリに同梱している。ただしこれは
 コア本体ではなく、外部の拡張と同じ `Extension` 契約だけで書いた拡張の実装で、
-`LILLA_EXTENSIONS` に import パス（`lilla_core.extensions.google_oauth` など）を並べた
+`extension_modules` に import パス（`lilla_core.extensions.google_oauth` など）を並べた
 ときだけ読み込まれる。コア本体（`extensions/` の外）から公式拡張パックを import しては
 ならず、公式拡張パック内の拡張が必要とする配線も `Extension` のメソッドで表す（「拡張」と
 「拡張パック」の使い分けは「開発ルール」の用語の項を参照）。
 
 bare Git リポジトリのノート置き場 `notes`（`lilla_core.extensions.notes`）は同じ場所に置いているが、公式拡張パックの
 拡張ではなく **標準機能**（lilla-core#333）。`core/extension.py` の `BUILTIN_EXTENSION_MODULES` に import パスを
-文字列で持ち、`load_extensions()` が `LILLA_EXTENSIONS` によらず常に先頭へ読み込む（コア本体はモジュールを
-直接 import しない）。`LILLA_EXTENSIONS` に `notes` / `lilla_core.extensions.notes` が残っていたら、import せずに
+文字列で持ち、`load_extensions()` が `extension_modules` によらず常に先頭へ読み込む（コア本体はモジュールを
+直接 import しない）。`extension_modules` に `notes` / `lilla_core.extensions.notes` が書かれていたら、import せずに
 WARNING を出して読み飛ばす。`set_extensions()` / `lilla_core.testing.use_extensions()` は標準機能を足さない
 （テストで notes が要るなら `lilla_core.extensions.notes.extension` を明示的に渡す）。
 メモリの `memory`（`lilla_core.extensions.memory`。lilla-core#374）も同じ扱いの標準機能で、`BUILTIN_EXTENSION_MODULES`
@@ -143,9 +143,10 @@ lilla-core は拡張が一切登録されていない状態でも Discord bot �
 - 他の拡張の節を読む依存は `requires`（拡張名）で表す。自分では提供しないが読む秘匿
   フィールドとツール実行 context キーは `required_env_fields()` /
   `required_tool_context_keys()` に並べ、誰も提供していなければロード時に fail-fast する
-- 他の拡張に依存する場合はクラス属性 `requires`（拡張名のタプル）で宣言する。依存先が
-  未ロード、または `LILLA_EXTENSIONS` で自分より後ろに並んでいればロード時に fail-fast する
-  （コアは並べ替えない）。汎用の `validate()` フックは持たず、実行時の検査は `setup()` で行う
+- 他の拡張に依存する場合はクラス属性 `requires`（拡張名のタプル）で宣言する。
+  `load_extensions()` が `requires` を見て依存先が先に来るようロード順を並べ替える（安定な
+  トポロジカルソート。前後が決まらないものは `extension_modules` に書いた順、標準機能は先頭）。
+  依存先が未ロード・循環している場合はロード時に fail-fast する。汎用の `validate()` フックは持たず、実行時の検査は `setup()` で行う
 
 ## HTTPアクセスのルール
 - HTTPリクエストは必ずプロキシ経由で行う（プロキシ設定は `AppConfig` から自動適用される）
@@ -316,8 +317,8 @@ Closes #123
 ## エントリポイント
 lilla-core 自体は起動スクリプトを持たない（ライブラリとして `pip install -e` される前提）。
 `src/lilla_core/bot.py` が Discord bot のエントリポイントで、ホスト側の起動スクリプトが
-`LILLA_EXTENSIONS` 環境変数を設定したうえで `python -m lilla_core.bot`
-相当の呼び出しを行う想定（`if __name__ == "__main__"` を持つ）。拡張を一切登録しなくても
+`python -m lilla_core.bot` 相当の呼び出しを行う想定（読み込む拡張は `lilla.yaml` の
+`extension_modules` に書く。廃止した環境変数 `LILLA_EXTENSIONS` が環境変数か `.env` に残っていたら起動時に落とす）（`if __name__ == "__main__"` を持つ）。拡張を一切登録しなくても
 そのまま起動できる。
 
 ## src/lilla_core/ — メインソースコード
@@ -325,7 +326,7 @@ lilla-core 自体は起動スクリプトを持たない（ライブラリとし
 ### ルート直下
 | ファイル | 役割 |
 |----------|------|
-| `bot.py` | Discord ボット本体。設定・コマンド・ツール・コア確定リポジトリの初期化と、Discord イベントの各 handler への委譲を統括する。起動直後（他の import より前）に `load_extensions()` で環境変数 `LILLA_EXTENSIONS`（カンマ区切り）が指すモジュールを import し、各モジュールの `extension` を集めて検証する（標準機能の `notes` は常に先頭に読み込む。未設定ならコア単体＋`notes` で起動する）。`on_ready` / `on_message` / `on_interaction` は `handlers/` の各ハンドラへ委譲するだけの薄いラッパー（`on_ready` は `scheduler.enabled` が偽なら定期スケジューラを起こさない）。`main()` は拡張の `setup()` をロード順に await したあと `handlers/dashboard_server.py` の `start_dashboard_server()` で観測用ダッシュボードを、`handlers/http_server.py` の `start_http_server(tools, llm_tools, bot)` で共有 HTTP サーバーを起こし、最後に Discord へ接続する（`bot.start()` を抜けるときは例外でも `stop_http_server()` で止める） |
+| `bot.py` | Discord ボット本体。設定・コマンド・ツール・コア確定リポジトリの初期化と、Discord イベントの各 handler への委譲を統括する。起動直後（他の import より前）に `load_extensions()` で `lilla.yaml` の `extension_modules` が指すモジュールを import し（`requires` の順に並べ替える）、各モジュールの `extension` を集めて検証する（標準機能の `notes` は常に先頭に読み込む。未設定ならコア単体＋`notes` で起動する）。`on_ready` / `on_message` / `on_interaction` は `handlers/` の各ハンドラへ委譲するだけの薄いラッパー（`on_ready` は `scheduler.enabled` が偽なら定期スケジューラを起こさない）。`main()` は拡張の `setup()` をロード順に await したあと `handlers/dashboard_server.py` の `start_dashboard_server()` で観測用ダッシュボードを、`handlers/http_server.py` の `start_http_server(tools, llm_tools, bot)` で共有 HTTP サーバーを起こし、最後に Discord へ接続する（`bot.start()` を抜けるときは例外でも `stop_http_server()` で止める） |
 | `bot_client.py` | Discord `commands.Bot` インスタンスの生成のみを担う共有モジュール。`bot.py` をスクリプト実行した際の多重ロード（Discord 未接続の幽霊インスタンス生成）を防ぐため、`bot` インスタンスを参照する側は必ずこのモジュールから import する |
 | `log_handler.py` | MongoDB へのログ書き込みハンドラー（`MongoDBHandler`。レベル別 TTL 付き）。同期 `pymongo` の `MongoClient`（アプリの非同期クライアント `AsyncMongoClient` とは別インスタンス）を `serverSelectionTimeoutMS=5000` で作り、TTL インデックス作成を起動時の接続確認に兼ねる。届かなければ英語メッセージの `RuntimeError` で起動を落とす（URI は認証情報を含みうるため載せない）。ロガーへ直接は付けず、`core/logging_setup.py` の `QueueListener` の宛先としてだけ使う。例外付きのレコードは `message` を変えず、traceback を `exception` フィールドへ保存する（`format_exception_text`。`MAX_EXCEPTION_TEXT_CHARS` を超えたら末尾を残して切り詰める。例外なしなら `exception` は付けない） |
 
@@ -333,7 +334,7 @@ lilla-core 自体は起動スクリプトを持たない（ライブラリとし
 | ファイル | 役割 |
 |----------|------|
 | `config.py` | Pydantic ベースの設定管理（`AppConfig`）。`${CONFIG_ROOT}/lilla.yaml` はネスト構造のまま同じ形のセクションモデル（`cfg.discord.my_user_id` など）へ読み込み、`.env` / OS 環境変数は `EnvConfig`（`cfg.env.discord_token` など）へ読み込む（YAML の項目を環境変数で上書きする経路は持たない。YAML トップレベルの `env:` は警告して無視する）。`prompt.system` / `prompt.conversation` / `prompt.discord` の本文は非同期の `load_system_prompt()` / `load_conversation_prompt()` / `load_discord_client_prompt()` で読む（呼ぶたびに `load_text_resources` で読み直す。同期のプロパティは無い）。複数 LLM プロバイダの動的選択に対応（`LlmProviderConfig.type` は `ollama` / `openai_compat` / `resolver`。`url` / `model` は具体型のみ必須、resolver 型は `script` / `fallback` が必須で、`fallback` が台帳にある具体プロバイダーであることは `LlmConfig`、`script` が `CONFIG_ROOT` 配下の実在ファイルであることは `AppConfig` のバリデータが検証する。パス解決は `resolve_llm_resolver_script_path()`。`timeout_seconds` は未指定なら `type` に応じて具体型 300 秒（LLM の応答待ち）・resolver 型 10 秒（`async def resolve` の待ち）が入り、0 以下は落とす。具体型だけが任意の単価 `input_price_per_million_tokens` / `output_price_per_million_tokens`（0 以上。概算コスト用）と、再試行の設定 `max_retries`（0 以上の整数・既定 2）/ `retry_backoff_seconds`（既定 1）/ `retry_max_wait_seconds`（既定 30）/ `retry_on_timeout`（既定 false）を持てる（resolver 型に書けば落とす。説明は `docs/ja/llm-retry.md`）。`ollama` 型だけが `keep_alive`（文字列か整数。`bool` は不可）を持て、`api/llm_client.py` が `/api/chat` と `/v1/chat/completions` のボディのトップレベルに付ける）。`llm.on_tool_call_limit`（`summarize` 既定 / `message`）はツール呼び出しの上限到達時にツールなしのまとめを返すか固定文言を返すかを決める（実体は `services/tool_loop.py`）。`llm.usage_log`（`LlmUsageLogConfig`。`enabled` 既定 `true` / `retention_days` 既定 90・1 以上。節ごと省略できる）は LLM のトークン使用量の記録を決める。`dashboard`（`DashboardConfig`。`host` / `port` / `cookie_secure`。全項目に既定があり節そのものを省略できる）は観測用ダッシュボードの listen 先と Cookie 属性を、`http`（`HttpConfig`。`host` 既定 `0.0.0.0` / `port` 既定 `8080` / `cors_allowed_origins` 既定は空。同じく節ごと省略できる）は共有 HTTP サーバーの listen 先と CORS を決める。`ui.locale`（`UiConfig`）は Discord に見せる文言のロケールを、`ui.timezone`（同じく `UiConfig`。IANA 名か未指定）は「人間側の今日 / いま」のタイムゾーンを決める（未指定なら OS のローカル。不正な名前・空文字はバリデーションで起動時に落とす）。コアの汎用範囲を超えるフィールドは持たず、拡張側が申告した YAML セクション・秘匿フィールドを `compose_config()` が `pydantic.create_model` で動的に足して 1 つのモデルに合成する。YAML セクションはコア確定の `extensions`（`ExtensionsConfig`。`extra="forbid"` で未知キーは起動時に落とし、中身の無い `extensions:` は空として扱う）のサブクラスへ足し、秘匿フィールドは `EnvConfig` へ足す。申告した節がトップレベルに書かれていたら `AppConfig` の before バリデータが移し忘れとして落とす（コア確定と同名のキーは除く）（拡張分の OS 変数名はモジュールレベルの `_extra_env_var_names` に登録し、`EnvConfigSettingsSource` が `_VAR_NAMES` へ重ねて読む。pydantic のモデル本体に置いたアンダースコア始まりの属性はプライベート属性扱いになり `settings_customise_sources()` から読めないため、クラス属性ではなくモジュールのレジストリで持つ）。コア確定の名前の一覧として `core_config_section_names()` / `core_env_field_names()` を公開する。拡張の `name` から `extensions:` 下の節名を導く `extension_section_name()`（ハイフン → アンダースコア）と、拡張が申告したセクションを型付きで取り出す `get_section(name, model, config=None)` も持つ（`name` は拡張名でも節名でもよい。`extensions:` の下だけを探す。未申告の名前・モデル不一致は `ValueError`。コア確定のセクションは対象外）。`get_config()` / `set_config()` でプロセス全体の設定インスタンスを共有し、通常は `load_extensions()` が合成結果を `set_config()` する。`set_config()` が一度も呼ばれていなければ `get_config()` は `_default_config()`（`_UncomposedAppConfig`）を返し、これはどの拡張が載るか分からないため `extensions:` の中身を検証せずに捨てる（拡張をロードしない運用スクリプトが、拡張の節を書いた `lilla.yaml` で落ちないようにするため。素の `AppConfig()` と `compose_config()` の結果は未知キーで落とす） |
-| `extension.py` | コアの外から機能を差し込むための `Extension` 基底クラスと、そのロード・参照 API。観測用ダッシュボードへの差し込み（`dashboard_page` / `dashboard_static_dir` / `dashboard_routes` / `dashboard_public_routes`）も申告の型（`DashboardPage` / `DashboardRoute` / `DashboardPageEntry` / `DashboardStaticMount`）と集約をここに持つ（それを載せる HTTP サーバー本体は `handlers/dashboard_server.py`）。保存先（`file_storages`。`_collect_file_storages` が名前の形・`FileStorage` の型・重複を検査し、`get_file_storage` / `list_file_storages` で引く）の集約もここに持つ。共有 HTTP サーバーへのルート追加（`http_routes`。型は `HttpRoute`、認証方式は `HTTP_ROUTE_AUTH_MODES`、コアのルート表は `CORE_HTTP_ROUTES`）の申告と衝突検査（`_collect_http_routes`）もここで、載せるのは `handlers/http_server.py`。`Extension` は Adapter 型で、起動時リポジトリ・メッセージフック・起動処理（`setup`。引数は `SetupContext` 1 つ）・結果配送・クライアント固有プロンプト（加算式）・会話開始フック（加算式。引数は `ConversationContext` 1 つ）・ツール実行 context プロバイダ・追加ツールルート・追加コマンドパッケージの各メソッドに「何も貢献しない」デフォルトを持つ。`load_extensions()` が `LILLA_EXTENSIONS` のモジュールを import して各 `extension` を集め、`set_extensions()` が貢献キーの衝突を検証して登録し、続けて `compose_config()` の結果を `set_config()` でプロセスの設定に据える（拡張どうしの重複は fail-fast）。設定の合成そのものは `core/config.py` に閉じており、このモジュールは pydantic の組み立て詳細を知らない。`set_extensions()` は登録と検証だけで設定を差し替えないため、テストは拡張を登録してもプロセスの設定を壊さない。`lilla_core/bot.py` が拡張モジュールを直接 import しないための唯一の橋渡し層 |
+| `extension.py` | コアの外から機能を差し込むための `Extension` 基底クラスと、そのロード・参照 API。観測用ダッシュボードへの差し込み（`dashboard_page` / `dashboard_static_dir` / `dashboard_routes` / `dashboard_public_routes`）も申告の型（`DashboardPage` / `DashboardRoute` / `DashboardPageEntry` / `DashboardStaticMount`）と集約をここに持つ（それを載せる HTTP サーバー本体は `handlers/dashboard_server.py`）。保存先（`file_storages`。`_collect_file_storages` が名前の形・`FileStorage` の型・重複を検査し、`get_file_storage` / `list_file_storages` で引く）の集約もここに持つ。共有 HTTP サーバーへのルート追加（`http_routes`。型は `HttpRoute`、認証方式は `HTTP_ROUTE_AUTH_MODES`、コアのルート表は `CORE_HTTP_ROUTES`）の申告と衝突検査（`_collect_http_routes`）もここで、載せるのは `handlers/http_server.py`。`Extension` は Adapter 型で、起動時リポジトリ・メッセージフック・起動処理（`setup`。引数は `SetupContext` 1 つ）・結果配送・クライアント固有プロンプト（加算式）・会話開始フック（加算式。引数は `ConversationContext` 1 つ）・ツール実行 context プロバイダ・追加ツールルート・追加コマンドパッケージの各メソッドに「何も貢献しない」デフォルトを持つ。`load_extensions()` が `lilla.yaml` の `extension_modules`（拡張の import より前・`core/config.py` を import せずに `yaml.safe_load` で読む。`CONFIG_ROOT` は OS 環境変数 → `.env` → `/app/config`。引数でリストを渡せばそれを使う）のモジュールを import して各 `extension` を集め、`_sort_by_requires()` で `requires` の順に並べ替え（依存先が無い・循環は `ValueError`）、`set_extensions()` が貢献キーの衝突を検証して登録し、続けて `compose_config()` の結果を `set_config()` でプロセスの設定に据える（拡張どうしの重複は fail-fast）。設定の合成そのものは `core/config.py` に閉じており、このモジュールは pydantic の組み立て詳細を知らない。`set_extensions()` は登録と検証だけで設定を差し替えないため、テストは拡張を登録してもプロセスの設定を壊さない。`lilla_core/bot.py` が拡張モジュールを直接 import しないための唯一の橋渡し層 |
 | `file_storage.py` | テキストファイルを OS のファイルシステムのように扱える保存先の共通インタフェース `FileStorage`（ABC。`read` / `write`（`mode` は `WRITE_MODES` の `create` / `overwrite` / `append`。`check_write_mode()` で検証）/ `list`（直下を名前順。`FileStorageEntry`）/ `exists` と `read_only` プロパティ。結果は `FileWriteResult`（`path` / `created`））と例外（`FileStorageError` と派生の `FileStoragePathError` / `FileStorageNotFoundError` / `FileStoragePermissionError` / `FileStorageExistsError` / `FileStorageNotTextError`。文言は利用者・LLM へそのまま見せてよい）。拡張が `Extension.file_storages()` で申告し、利用側は `core/extension.py` の `get_file_storage(name)` / `list_file_storages()` で引く（実装のモジュールを import しない）。実装はコンストラクタで外部へ接続しない |
 | `exceptions.py` | `ReauthenticationRequiredError`（外部 API 再認証要求時）・`ConversationNotFoundError`（会話履歴の差分取得の起点 `after_id` / `before_id` が見つからないとき。`LookupError` の派生）・`LLMError`（LLM 呼び出し失敗時）と、その派生の `LlmSendBlockedError` / `LlmSendGuardUnavailableError`（送信前検査で止めたとき）の例外定義 |
 | `error_notify.py` | コマンド実行系・定期タスク実行系のエラー出力を一元化する（`notify_error`）。ERROR ログと Discord のエラー通知チャンネル（`discord.error_channel_id`。チャンネル ID で指定し、`bot.get_channel()` による ID 解決のみを行う。名前によるギルド横断検索は行わない）の 2 箇所にのみ出力し、元チャンネルへの `message.reply()` は行わない（bot 間チャンネルで相手 bot が reply に反応するのを防ぐため）。チャンネル未設定・ID 不正・未発見・送信失敗時は WARNING ログのみで、例外は投げない。エラーではない知らせ用の `notify_warning(bot, message, *, attachment_name=None, attachment_text=None)`（WARNING ログ。notes の大量削除・FrontMatter の `lilla-` キーの変更の通知が使う）と `notify_info(...)`（同じ引数で INFO ログ。notes の申告されたファイルの変更の通知が使う）も持ち、どちらもお知らせチャンネル（`discord.info_channel_id`）へ本文（2000 文字で切り詰め）と任意のテキストの添付ファイルを送る（例外は投げない）。各チャンネルは未設定なら Discord へは送らずログだけで、もう一方のチャンネルへはフォールバックしない（送信は `_send_to_channel` 1 か所） |
@@ -494,7 +495,7 @@ Discord に見せる短い文言のカタログ。表示言語は `lilla.yaml` �
 | `llm_tool_loader.py` | `tool_paths.resolve_tool_configs("llm_")` が集めた YAML（拡張の同梱分に `${CONFIG_ROOT}/extensions/<拡張名>/tools/` の差分を重ねたもの + `${CONFIG_ROOT}/tools/llm_*.yaml`。`enabled: false` は除外）と、`loaders/tool_paths.py` が解決したツールルート配下の `llm_*.py`（`type: self` の場合は YAML と同名の `.py`、`type` が `.` を含む場合は import パスとして `importlib` で読んだモジュール）を動的に読み込む。LLM に渡す tools パラメータの構築（`build_tools_param`）、ツール許可リストの展開（`resolve_available_tools`。YAML stem はそのまま、`$` + セット名は `tools.sets` の同名セットへ出現順に再帰展開し（`main` は `ToolsConfig` が必須にしているため、無い名前と同じく未知のセットとして `ValueError`）、重複は先勝ちで除去・未ロード stem・未知のセット名・参照の循環は `ValueError`。`supported_client_type` では絞らない）と、全セット（未使用も含む）を起動時に展開して検証する `validate_tool_sets`（`bot.py` がツールのロード直後に呼ぶ）と tool_call の実行（`execute_tool_call`）を担う。実行時にツールへ注入される context には `call_tool`（入れ子呼び出し用。深さ上限 `MAX_TOOL_CALL_DEPTH=5`）を自動的に加える。`tool_config` が実行時共通キー（`client_type` 等。拡張の `tool_context_providers()` が返すキー名も含む）と衝突していないか起動時に検証し、衝突時は fail-fast する（`_validate_no_runtime_key_collision`）。ツール設定の `cache.mode`（`disable` / `enable` / `auto`）に応じた実行結果の MongoDB キャッシュ保存（`_save_tool_cache`）、通知コールバック（`run_conversation` の `tool_call_notifier`）が注入されている場合、`client_type` に関係なくツール実行前に `(tool_name, depth)` を渡す通知（`_notify_tool_call`。書式は呼び出し元が組み立て、Discord の `-#` 行は `handlers/message_handler.py` の `format_tool_call_line`。失敗は警告ログのみ）も担う |
 | `task_tool_loader.py` | `tool_paths.resolve_tool_configs("task_")` が集めた YAML（拡張の同梱分に `${CONFIG_ROOT}/extensions/<拡張名>/tools/` の差分を重ねたもの + `${CONFIG_ROOT}/tools/task_*.yaml`。`enabled: false` は除外）と、`loaders/tool_paths.py` が解決したツールルート配下の Python クラス（`type` が `.` を含む場合は import パスで読んだモジュールのクラス）を動的に読み込む（`load_all_tools`。`type: self` の場合は LLM ツールと同じく YAML と同名の `.py` を `resolve_tool_dirs()` の配下に限って読み、キャッシュのキーは解決後のパス）。定期実行タスクのクラスマップをキャッシュし、各エントリの `extension` にはその YAML を同梱した拡張の名前（無ければ `None`）を、`file_overrides` には上書きファイルに書かれていたキーを入れる（`services/task_schedules.resolve_task` が、ここにある `schedule` / `enabled` をダッシュボードの上書きより優先する）。トリガー種別は YAML のファイル名 stem のプレフィックス（`task_` / `llm_` / `system_`）から判定する（`type` から判定すると import パス指定のツールが `other` になってしまうため）。インスタンスの生成前に config へ `_extension`（同梱した拡張名）と `_override_keys`（上書きファイルのキー）を入れる |
 | `script_loader.py` | 外部 Python 関数・クラスをロードする（`load_script_function` / `load_script_class`）。読み込み済みモジュールからツールクラス（`execute` を持つ型）を探す `find_tool_class` はファイル経由・import パス経由の両方で共有する。ロードしてよい範囲は `tool_dirs` 引数（呼び出し側が探索に使ったルート）か、省略時は `tool_paths.resolve_tool_dirs()`（設定から都度導く。import 時に固定しない）で決め、解決後のパスがその配下に無ければ ERROR ログを出して `None` を返す |
-| `tool_paths.py` | ツール探索ルートの解決（`resolve_tool_roots`。`paths.tool_root` の後に拡張の `tool_roots()` をロード順で足し、最後にコア組み込みツールの `BUILTIN_TOOLS_ROOT`（`lilla_core/builtin_tools`）を足す。組み込みツールも拡張と同じくファイル名で `type` を書けるようにするためで、探索ルートに入るだけでは有効にならない＝YAML の無いツールはロードしない）と、ツールファイルの検索（`find_tool_file`）。ツール YAML の収集は `resolve_tool_configs(prefix, config_root)` が担い、`ToolConfigEntry`（`name` / `path` / マージ後の `config` / 同梱した拡張の `extension` / 上書きファイルの `override_path` / そこに書かれたキーの `override_keys`）を stem 順で返す。拡張の `tool_config_roots()` の同梱分に、`config_root/extensions/<拡張名>/tools/` の同じ stem の YAML をトップレベルのキー単位で重ね（リストも丸ごと置き換え、`type` は省略可。キーがツールに受け付けられるかは検査しない）、`config_root/tools` の利用者のツールを足す。拡張どうしの同じ stem・`config_root/tools` に同梱分と同じ stem・同梱していない stem の上書き・ロードしていない拡張のディレクトリ・上書きの YAML の構文エラーやトップレベルが辞書でないもの、はいずれも fail-fast する（`extensions/` 直下のファイルは無視）。`is_tool_enabled()` は `enabled: false` と明示した YAML だけを無効と判定する。YAML の `type` が `.` を含むかで import パスかどうかを判定し（`is_import_path`）、import パスなら `importlib` で解決する（`import_tool_module`。失敗は WARNING でそのツールだけスキップ。インストール済みパッケージは `LILLA_EXTENSIONS` と同じ信頼レベルなのでディレクトリ検査はしない）。同名ファイルが複数ルートにあれば fail-fast し（`BUILTIN_TOOLS_ROOT` は常に負ける側で、ホストや拡張に同名があればそちらを使い落とさない）、1 ルート内の重複は従来どおり先頭マッチを使う。追加ルートはファイル探索専用で、`sys.path` へ入れるのは `paths.tool_root` の親だけ。ツールの `.py` をロードしてよいディレクトリは `resolve_tool_dirs()`（探索ルート + `config_root/tools`）が返し、`is_within_tool_dirs()` が解決後のパスがその配下にあることを検査する（`..` を含む `type` や外を指すシンボリックリンクを弾く）。これは信頼境界ではなく不変条件の検査で、`allowed_tool_paths` のようなホワイトリスト設定は持たない（`CONFIG_ROOT` と各ツールディレクトリへ書き込める者はコードを実行できる。`SECURITY.md` 参照） |
+| `tool_paths.py` | ツール探索ルートの解決（`resolve_tool_roots`。`paths.tool_root` の後に拡張の `tool_roots()` をロード順で足し、最後にコア組み込みツールの `BUILTIN_TOOLS_ROOT`（`lilla_core/builtin_tools`）を足す。組み込みツールも拡張と同じくファイル名で `type` を書けるようにするためで、探索ルートに入るだけでは有効にならない＝YAML の無いツールはロードしない）と、ツールファイルの検索（`find_tool_file`）。ツール YAML の収集は `resolve_tool_configs(prefix, config_root)` が担い、`ToolConfigEntry`（`name` / `path` / マージ後の `config` / 同梱した拡張の `extension` / 上書きファイルの `override_path` / そこに書かれたキーの `override_keys`）を stem 順で返す。拡張の `tool_config_roots()` の同梱分に、`config_root/extensions/<拡張名>/tools/` の同じ stem の YAML をトップレベルのキー単位で重ね（リストも丸ごと置き換え、`type` は省略可。キーがツールに受け付けられるかは検査しない）、`config_root/tools` の利用者のツールを足す。拡張どうしの同じ stem・`config_root/tools` に同梱分と同じ stem・同梱していない stem の上書き・ロードしていない拡張のディレクトリ・上書きの YAML の構文エラーやトップレベルが辞書でないもの、はいずれも fail-fast する（`extensions/` 直下のファイルは無視）。`is_tool_enabled()` は `enabled: false` と明示した YAML だけを無効と判定する。YAML の `type` が `.` を含むかで import パスかどうかを判定し（`is_import_path`）、import パスなら `importlib` で解決する（`import_tool_module`。失敗は WARNING でそのツールだけスキップ。インストール済みパッケージは `extension_modules` の拡張モジュールと同じ信頼レベルなのでディレクトリ検査はしない）。同名ファイルが複数ルートにあれば fail-fast し（`BUILTIN_TOOLS_ROOT` は常に負ける側で、ホストや拡張に同名があればそちらを使い落とさない）、1 ルート内の重複は従来どおり先頭マッチを使う。追加ルートはファイル探索専用で、`sys.path` へ入れるのは `paths.tool_root` の親だけ。ツールの `.py` をロードしてよいディレクトリは `resolve_tool_dirs()`（探索ルート + `config_root/tools`）が返し、`is_within_tool_dirs()` が解決後のパスがその配下にあることを検査する（`..` を含む `type` や外を指すシンボリックリンクを弾く）。これは信頼境界ではなく不変条件の検査で、`allowed_tool_paths` のようなホワイトリスト設定は持たない（`CONFIG_ROOT` と各ツールディレクトリへ書き込める者はコードを実行できる。`SECURITY.md` 参照） |
 
 ### 外部APIクライアント (`src/lilla_core/api/`)
 特定の外部サービス向けの API クライアントはこのリポジトリには置かず、拡張側に実装する想定。
@@ -563,7 +564,7 @@ import パス（`lilla_core.builtin_tools.task_scheduled_llm`。`is_import_path`
 
 ### extensions/ — 公式拡張パック (`src/lilla_core/extensions/`)
 コアに同梱する `Extension` の実装。コア本体からは import されず（`tests/extensions/test_official_extension_pack.py`
-が検査する）、`LILLA_EXTENSIONS` に import パスを並べたときだけ読み込まれる。各パッケージの
+が検査する）、`extension_modules` に import パスを並べたときだけ読み込まれる。各パッケージの
 `__init__.py` はモジュールの import 時に `extension` を生成するため、サブモジュールを
 トップレベルで import しない。利用者向けの説明は `docs/ja/google.md`（英訳 `docs/en/google.md`）・`docs/ja/files.md`（英訳 `docs/en/files.md`）・`docs/ja/notes.md`・`docs/ja/diary.md`・`docs/ja/memory.md`。保存先の共通インタフェースは `docs/ja/file-storage.md`。
 
@@ -595,7 +596,7 @@ import パス（`lilla_core.builtin_tools.task_scheduled_llm`。`is_import_path`
 | `files/tools/llm_file_read.py` | （LLM ツール。関数名 `file_read`）UTF-8 テキストを `offset` / `limit`（文字数。上限 `max_read_chars`）で返し、続きがあれば `truncated` と `next_offset`。テキストとして読めないファイル・50MB 超は中身を返さない |
 | `files/tools/llm_file_write.py` | （LLM ツール。関数名 `file_write`）`Access.WRITE` のときだけ UTF-8（BOM 無し・改行変換なし）で書く。`mode` は `create`（既存なら失敗）/ `overwrite` / `append`（後 2 つは無ければ作る。`append` は既存ファイルの先頭を `ensure_text_head` で確かめ、UTF-8 のテキストとして読めなければ断る）。親ディレクトリは作る |
 | `files/tools/llm_file_search.py` | （LLM ツール。関数名 `file_search`）配下（空文字ならすべて）のテキストファイルから `query` を含む行を大文字小文字を区別せずに探す。読めないファイル（`NotTextError` / `FileTooLargeError` / `OSError`。それ以外の例外は `run_file_operation` へ上げる）・5MB 超は黙って飛ばし、空文字の全体検索では存在しないディレクトリも飛ばす。外を指すファイルは読まずディレクトリのリンクは辿らない。該当 50 件・読むファイル 2,000 件で切り詰めて `truncated` |
-| `notes/__init__.py` | `NotesExtension`（`name = "notes"`。他の拡張に依存しない。標準機能で `LILLA_EXTENSIONS` によらず常に読み込まれる）と `extensions.notes` のモデル `NotesConfig`（`max_content_chars`（既定 1,000,000・上限 3,000,000）/ `max_read_chars`（既定 100,000）/ `repo_path`（絶対パスのみ。既定 `/app/data/notes.git`）/ `deletion_alert_lines`（既定 50・1 以上）。`extra="forbid"`。廃止した `history_retention_days` は `_reject_removed_keys` が移行先を示して落とす。全項目に既定値で節ごと省略できる）。申告は `config_model()`・`setup()`（`get_notes_repo().init_repository()`。開けなくても例外を投げず ERROR ログだけで起動を続ける。標準機能のため）・`tool_roots()`（`tools/`）・`tool_config_roots()`（`tool_configs/`。4 つのツールの YAML を同梱し既定で有効。通常会話で使うには `tools.sets.main` に並べる）・`locale_dirs()`・`default_prompt()`（ルート直下へは書けないことと書けるトップレベルディレクトリを `paths.writable_top_level_dirs()`（notes 自身の `user/` と、拡張が `notes_directories()` で宣言したディレクトリ）から組み立てた `ja` / `en`）・`notes_directories()`（notes 自身の `user/`。`paths.CORE_WRITABLE_TOP_LEVEL_DIRS`）・`file_storages()`（保存先 `notes`）・`dashboard_page()`（常用ナビの「ノート」。ラベルはダッシュボードに合わせて日本語の直書き）・`dashboard_static_dir()`（`dashboard/page.js`）・`dashboard_routes()`（`dashboard_api.build_routes()`）・`http_routes()`（`git_http.build_routes()`。共有 HTTP サーバーの `/notes.git`） |
+| `notes/__init__.py` | `NotesExtension`（`name = "notes"`。他の拡張に依存しない。標準機能で `extension_modules` によらず常に読み込まれる）と `extensions.notes` のモデル `NotesConfig`（`max_content_chars`（既定 1,000,000・上限 3,000,000）/ `max_read_chars`（既定 100,000）/ `repo_path`（絶対パスのみ。既定 `/app/data/notes.git`）/ `deletion_alert_lines`（既定 50・1 以上）。`extra="forbid"`。廃止した `history_retention_days` は `_reject_removed_keys` が移行先を示して落とす。全項目に既定値で節ごと省略できる）。申告は `config_model()`・`setup()`（`get_notes_repo().init_repository()`。開けなくても例外を投げず ERROR ログだけで起動を続ける。標準機能のため）・`tool_roots()`（`tools/`）・`tool_config_roots()`（`tool_configs/`。4 つのツールの YAML を同梱し既定で有効。通常会話で使うには `tools.sets.main` に並べる）・`locale_dirs()`・`default_prompt()`（ルート直下へは書けないことと書けるトップレベルディレクトリを `paths.writable_top_level_dirs()`（notes 自身の `user/` と、拡張が `notes_directories()` で宣言したディレクトリ）から組み立てた `ja` / `en`）・`notes_directories()`（notes 自身の `user/`。`paths.CORE_WRITABLE_TOP_LEVEL_DIRS`）・`file_storages()`（保存先 `notes`）・`dashboard_page()`（常用ナビの「ノート」。ラベルはダッシュボードに合わせて日本語の直書き）・`dashboard_static_dir()`（`dashboard/page.js`）・`dashboard_routes()`（`dashboard_api.build_routes()`）・`http_routes()`（`git_http.build_routes()`。共有 HTTP サーバーの `/notes.git`） |
 | `notes/errors.py` | 例外。`NotesError`（`FileStorageError` の派生）と `NotesPathError`（パスの形式・ファイルとディレクトリの食い違い）/ `NotesNotFoundError` / `NotesExistsError` / `NotesTooLargeError`。派生の 4 つは対応する `FileStorage*Error` も継承する（大きすぎるは `FileStorageNotTextError`） |
 | `notes/paths.py` | 論理パスの規則（`normalize_path`。`/` 区切りの相対パス。先頭・末尾の `/`・空の要素・`.` / `..`・`\`・制御文字・前後に空白のある要素・512 文字 / 要素 255 文字超えを拒否し、NFC へ正規化する。`allow_empty` で最上位の空文字を許す）と、書き込める場所の規則（`check_writable_path`。ルート直下のファイルと、`writable_top_level_dirs()`（notes 自身の `user/`＝`CORE_WRITABLE_TOP_LEVEL_DIRS` に、ロード済みの拡張が `notes_directories()` で宣言したディレクトリをロード順に足したもの。`default_prompt()` とエラー文 `writable_top_level_message()` もここから組み立てる）に無いトップレベルへの書き込みを `NotesPathError` で拒否する。`service` の `write_note` / `restore_previous_version` と Git の push の検査（`git_http`）が呼び、読み取り・一覧・検索・削除にはかけない） |
 | `notes/repository.py` | bare Git リポジトリ（dulwich。作業ツリーなし）のリポジトリ（`NotesRepository(repo_path)` / `get_notes_repo`）。`init_repository()` は無いか空のディレクトリなら `main` を持つ bare リポジトリを作ってルートの `.gitignore`（`INITIAL_GITIGNORE`。OS の不要ファイル）を初期コミットし（既存のリポジトリには足さない）、ファイル・空でない Git 以外・作業ツリーのあるリポジトリは `RuntimeError`（読み書きのたびにも開き直す）。`main` の先頭ごとの索引（パス → ブロブ・作成 / 更新日時・最後に変えたコミット）をメモリに持ち、先頭が進めば第 1 親をたどって差分だけ足す（たどれなければ作り直す）。読み取りは `get` / `get_meta` / `has_children` / `list_under` / `search`（最新のツリーを順に読む大文字小文字を区別しない部分一致。起点がファイルならそのファイルだけ）/ `get_version`（最後に変えたコミットの親の内容と、メッセージの先頭の種類 `REASONS`・そのコミットの時刻。最後が作成なら None）。書き込みは `commit(changes, message)`（パス → 本文、None は削除を 1 コミットに。内容が変わらなければコミットせず `commit_id` は None。`set_if_equals` で先頭が動いていたら `RuntimeError`）だけで、直列化用の `write_lock`（`asyncio.Lock`）は呼び出し側（`service`）が検査と合わせて取る。同期の処理は `asyncio.to_thread` で動かす |
@@ -614,7 +615,7 @@ import パス（`lilla_core.builtin_tools.task_scheduled_llm`。`is_import_path`
 | `diary/tools/llm_diary_draft_{get,set,faircopy_get}.py` | （LLM ツール）下書きの取得（無ければテンプレから作る）・置き換え（日付は引数で受けず `current_writable_date` で決める。固定文が壊れていれば保存しない）・清書の取得（保存しない。YAML は `supported_client_type: task`）。取得の 2 つは `date` を省略するといまの日記日（`resolve_read_date`） |
 | `diary/tools/task_diary_llm.py` | 聞き取りタスクのクラス `DiaryLlmTask`（`ScheduledLlmTask` の派生）。`task_hearing_diary` だけを受け付け、YAML で省略した `schedule` / `llm_provider` / `prompt`（同梱の `task_prompts/`）/ `target` / `available_tools`（`$main`）を既定値で埋める |
 | `diary/tools/task_diary_faircopy.py` | 清書タスクのクラス `DiaryFaircopyTask`。LLM を通さず、対象日（`current_writable_date`）の清書を `get_file_storage("notes")` で `diary/` の下へ上書きし、書いたパスを `target` へ報告する（`faircopy_storage` がオフなら何もしない。失敗は `notify_error`。文言は `diary.faircopy.*`） |
-| `memory/__init__.py` | `MemoryExtension`（`name = "memory"`。標準機能で `LILLA_EXTENSIONS` によらず常に読み込まれる。他の拡張に依存しない）。`extensions.memory` のモデル `MemoryConfig`（項目なし・`extra="forbid"`）と、ダッシュボードで編集する設定 `MemorySettings`（`use_in_conversation`（既定オン）/ `day_rollover`（`HH:MM`。既定 `04:00`。`normalize_hhmm`））。申告は `config_model()`・`settings_model()`・`display_name()`・`default_prompt()`（ja / en。`use_in_conversation` がオンのときだけ、使い方と、テンプレートの `notes("memory/core.md")` で読んだ本文を `<long_term_memory>` で囲んで出す。本文中の `<long_term_memory>` / `</long_term_memory>` の形のタグはフィルタ `strip_tag` で取り除く）・`startup_repos()`（`get_remember_repo`）・`tool_roots()`（`tools/`）・`tool_config_roots()`（`tool_configs/`。remember の LLM ツール 2 つと夜間タスク 2 つ）・`notes_directories()`（`memory`）。`memory/core.md` は夜間の整理で頻繁に変わるため `notes_watched_paths()` では申告しない。パスの定数（`CORE_PATH` / `PERSONAL_README_PATH` / `JOURNAL_DIRECTORY`）もここ。サブモジュールはトップレベルで import しない |
+| `memory/__init__.py` | `MemoryExtension`（`name = "memory"`。標準機能で `extension_modules` によらず常に読み込まれる。他の拡張に依存しない）。`extensions.memory` のモデル `MemoryConfig`（項目なし・`extra="forbid"`）と、ダッシュボードで編集する設定 `MemorySettings`（`use_in_conversation`（既定オン）/ `day_rollover`（`HH:MM`。既定 `04:00`。`normalize_hhmm`））。申告は `config_model()`・`settings_model()`・`display_name()`・`default_prompt()`（ja / en。`use_in_conversation` がオンのときだけ、使い方と、テンプレートの `notes("memory/core.md")` で読んだ本文を `<long_term_memory>` で囲んで出す。本文中の `<long_term_memory>` / `</long_term_memory>` の形のタグはフィルタ `strip_tag` で取り除く）・`startup_repos()`（`get_remember_repo`）・`tool_roots()`（`tools/`）・`tool_config_roots()`（`tool_configs/`。remember の LLM ツール 2 つと夜間タスク 2 つ）・`notes_directories()`（`memory`）。`memory/core.md` は夜間の整理で頻繁に変わるため `notes_watched_paths()` では申告しない。パスの定数（`CORE_PATH` / `PERSONAL_README_PATH` / `JOURNAL_DIRECTORY`）もここ。サブモジュールはトップレベルで import しない |
 | `memory/service.py` | 業務ロジック。設定の読み取り（`load_memory_settings`。読めない・保存値が不正なら `RememberError`）、日付（`parse_date` / `writable_window` / `current_date` / `last_closed_date`（直前に締まった日）/ `ensure_writable` / `journal_path`）、本文の検証（`normalize_content`。`MAX_CONTENT_LENGTH`=2000）、追記・読み取り（`append_entry` / `get_entries`）、夜間タスクへ渡す形（`format_entries_for_prompt`。`<remember_entries>` で囲み、本文中の同名のタグは `strip_tag` で取り除く）。`RememberError` のメッセージは `tool_error` としてそのまま LLM へ返す |
 | `memory/repository.py` | `remember` コレクション（`_id` が `YYYY-MM-DD`、`entries` に `{content, created_at}`）。`append_if_absent`（`$setOnInsert` で用意してから「同じ本文を含まない」を条件に `$push`） |
 | `memory/tools/llm_remember_{append,get}.py` | （LLM ツール）いまの日付の remember への追記（日付は引数で受けず `current_date` で決める。同じ本文なら `appended: false`）と、追記順の全件の取得（`date` を省略するといまの日付。`resolve_read_date`） |
@@ -658,10 +659,10 @@ YAML 由来の必須セクション（`discord.my_user_id`）を持つ `tests/fi
 
 ## 処理フロー概要
 ```
-起動スクリプト（LILLA_EXTENSIONS を設定。未指定でも起動可能）
+起動スクリプト（読み込む拡張は lilla.yaml の extension_modules。未指定でも起動可能）
   → lilla_core/bot.py 起動
-  ├→ load_extensions()（LILLA_EXTENSIONS の各モジュールを import し、module.extension を
-  │    集めて衝突を検証 → config_model() / env_fields() の申告を compose_config() で
+  ├→ load_extensions()（extension_modules の各モジュールを import し、module.extension を
+  │    集めて requires の順に並べ替え、衝突を検証 → config_model() / env_fields() の申告を compose_config() で
   │    AppConfig へ合成し set_config()。未指定でも合成は走り、素の AppConfig になる）
   ├→ 設定読み込み（get_config()）+ ログ設定（setup_logging）
   ├→ コマンド読み込み (commands.load_all_commands で commands/ と command_packages() を動的ロード)
@@ -692,8 +693,8 @@ YAML 由来の必須セクション（`discord.my_user_id`）を持つ `tests/fi
 
 ## 拡張（`core/extension.py`）まとめ
 コアの外から機能を差し込むには `Extension` を継承し、必要なメソッドだけをオーバーライド
-して、モジュールから `extension` 属性として 1 つだけ export する。`LILLA_EXTENSIONS`
-（カンマ区切りの import パス）に並べたモジュールをロード順に読む。いずれのメソッドも
+して、モジュールから `extension` 属性として 1 つだけ export する。`lilla.yaml` の
+`extension_modules`（import パスのリスト）に並べたモジュールを読み、`requires` の順に並べ替えてロードする。いずれのメソッドも
 「何も貢献しない」デフォルトを持ち、拡張が 0 個でもコア単体で動く。
 
 | メソッド | コア側の参照 | 用途 |
@@ -724,7 +725,7 @@ YAML 由来の必須セクション（`discord.my_user_id`）を持つ `tests/fi
 | `env_fields` | `get_env_fields`（全件） | `EnvConfig` に足すフィールド名 → OS 環境変数名 |
 | `required_env_fields` | `set_extensions` の検証 | 自分では提供しないが読む `EnvConfig` のフィールド名（コア確定のフィールドは常に利用可） |
 | `required_tool_context_keys` | `set_extensions` の検証 | 自分では提供しないが、自分のツールが読むツール実行 context のキー名（`client_type` / `call_tool` などコアの共通キーは常に利用可） |
-| `requires`（クラス属性） | `set_extensions` の検証 | 依存する拡張の `name` のタプル。未ロード、または自分より後ろに並んでいれば fail-fast |
+| `requires`（クラス属性） | `set_extensions` の検証 | 依存する拡張の `name` のタプル。`load_extensions()` が依存先を先にロードするよう並べ替える。未ロード・循環は fail-fast（`set_extensions()` を直接呼んだときは渡した順で、依存先が後ろなら fail-fast） |
 | `api_version`（クラス属性） | `set_extensions` の検証 | 拡張が書かれた契約バージョン（既定は `EXTENSION_API_VERSION`。現在 2）。`SUPPORTED_EXTENSION_API_VERSIONS` に無い値、または整数以外は fail-fast。廃止したメソッド（`config_models` / `required_config_sections`）を定義している拡張も、版の宣言によらず fail-fast（`_REMOVED_EXTENSION_METHODS`） |
 
 ### 衝突は fail-fast
@@ -769,9 +770,8 @@ YAML 由来の必須セクション（`discord.my_user_id`）を持つ `tests/fi
 エラー通知チャンネルへ出したうえで「処理済み」として扱う（プロセスは落とさない）。
 
 ### 起動順の規約
-設定は `config_model()` / `env_fields()` の申告から合成するため、`LILLA_EXTENSIONS` の
-並び順は設定に影響しない（ホスト設定モジュールを先頭に置く規約は不要になった）。順序が
-効くのは `on_message` の連鎖・`setup()` の await 順・`tool_roots()` の探索順といった
-「ロード順に処理するもの」だけ。コアが検証するのは `requires` で宣言された依存先が
-自分より前に並んでいることまでで、自動で並べ替えはしない。並べたモジュールは同一
+設定は `config_model()` / `env_fields()` の申告から合成するため、ロード順は設定に影響しない。
+順序が効くのは `on_message` の連鎖・`setup()` の await 順・`tool_roots()` の探索順といった
+「ロード順に処理するもの」だけ。ロード順は `load_extensions()` が `requires` から決める
+（標準機能が先頭、依存先が先、前後が決まらないものは `extension_modules` に書いた順）。並べたモジュールは同一
 プロセスで動く **信頼コード** であり、サンドボックスではない。

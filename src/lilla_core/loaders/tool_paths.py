@@ -22,7 +22,7 @@ YAML の `type` が `.` を含む場合は import パスとみなし、ファイ
 パッケージ（PyPI 配布の拡張など）がツールを同梱するための経路で、モジュールは通常の
 import と同じく `sys.modules` に登録され、相対 import も使える。import に失敗した場合は
 ファイルが見つからないときと同じく WARNING を出してそのツールだけスキップする。
-import できるパッケージは `LILLA_EXTENSIONS` のモジュールと同じ信頼レベルとみなし、
+import できるパッケージは `extension_modules` のモジュールと同じ信頼レベルとみなし、
 ディレクトリの検査は行わない。
 
 ツール YAML（`llm_*.yaml` / `task_*.yaml`）は `resolve_tool_configs()` が集める。
