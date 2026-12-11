@@ -123,11 +123,14 @@ tools:
   検出します（どこからも参照されていないセットも検証します）
 - `enabled: false` の拡張のセットは存在しないものとして扱います。参照していれば、未知の
   セットとして起動時に失敗します
-- ビルトイン拡張（`notes` / `memory`）のセットも、ディレクトリと `extension.yaml` を置いて
-  `tool_sets` を書いたときだけ定義されます
 - ツールを持つ公式拡張パックの拡張は、雛形に拡張名と同じ名前のセット（`$files`・
   `$google-calendar` など）を書いています。ツールの YAML を置かないツールは、セットからも
   外してください
+- ビルトイン拡張（`notes` / `memory`）の雛形にはセットを書いていません。ビルトインの
+  ディレクトリは置かないのが標準なので、セットは `lilla.yaml` の `tools.sets` に書きます
+  （`config.example/lilla.yaml` に `notes` / `memory` のセットの例があります）。`tools.sets` に
+  `notes` を書いたまま `extensions/notes/extension.yaml` の `tool_sets` にも `notes` を書くと、
+  名前が重なって起動時に失敗します
 
 ## メソッド一覧
 

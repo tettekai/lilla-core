@@ -2307,8 +2307,6 @@ _TEMPLATE_TOOL_SETS = {
         "llm_google_drive_write_text",
         "llm_google_sheets_get_range",
     ],
-    "memory": ["llm_remember_append", "llm_remember_get"],
-    "notes": ["llm_notes_list", "llm_notes_read", "llm_notes_write", "llm_notes_search"],
 }
 
 
@@ -2487,6 +2485,21 @@ class TestExtensionToolSets:
         ext_module.set_extensions([make_extension("a")])
 
         assert ext_module.get_extension_tool_sets() == {}
+
+    @pytest.mark.parametrize("name", _BUILTINS)
+    def test_config_example_defines_builtin_set(self, name: str) -> None:
+        """ビルトインのセットは雛形ではなく config.example の tools.sets にあり、同梱の LLM ツールと揃う。"""
+        import yaml
+
+        example = Path(__file__).resolve().parents[1] / "config.example" / "lilla.yaml"
+        sets = yaml.safe_load(example.read_text(encoding="utf-8"))["tools"]["sets"]
+        tool_configs = (
+            Path(importlib.import_module(f"lilla_core.extensions.{name}").__file__).parent
+            / "tool_configs"
+        )
+        stems = sorted(p.stem for p in tool_configs.glob("llm_*.yaml"))
+
+        assert sorted(sets[name]) == stems
 
     @pytest.mark.parametrize("name", _OFFICIAL_EXTENSIONS)
     def test_official_template_defines_set_named_after_extension(self, name: str) -> None:

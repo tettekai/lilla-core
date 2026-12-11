@@ -124,8 +124,8 @@ class NotesExtension(Extension):
 
         利用者は `${CONFIG_ROOT}/extensions/notes/tools/` に同じ stem の YAML を置くと、
         同梱分へトップレベルのキー単位で差分を重ねられる（止めるなら `enabled: false`）。
-        通常会話で使うには、引き続き `tools.sets.main` に並べる必要がある
-        （`extension.yaml` の `tool_sets` に定義したセットを `$notes` で参照してもよい）。
+        通常会話で使うには、
+        引き続き `tools.sets.main` に並べる必要がある。
         """
         return [_PACKAGE_DIR / "tool_configs"]
 

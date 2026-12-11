@@ -1,11 +1,4 @@
 # memory 拡張の設定（${CONFIG_ROOT}/extensions/memory/extension.yaml）。
-# config に書く項目は無い（設定はダッシュボードで編集する）。
-# memory と notes はビルトイン拡張で常に読み込まれる。このディレクトリは、下の
-# ツールセットを使うときなどに置く。enabled: false / module は書けない（起動時に落ちる）。
-
-# この拡張のツールセット。通常会話で使うには lilla.yaml の tools.sets.main に
-# `$memory` と書く（main へは自動では足されない）。
-tool_sets:
-  memory:
-    - llm_remember_append
-    - llm_remember_get
+# このファイルに書く項目は無い（設定はダッシュボードで編集する）。空のままでよい。
+# memory と notes はビルトイン拡張で常に読み込まれるため、このディレクトリは置かなくてよい。
+# 置く場合も enabled: false / module は書けない（起動時に落ちる）。
