@@ -157,7 +157,7 @@ class TestComposition:
             monkeypatch.setenv("CONFIG_ROOT", str(calendar_config_root))
             loaded = ext_mod.load_extensions()
 
-        assert [e.name for e in loaded] == [
+        assert [e.name for e in loaded if e.name not in ("notes", "memory")] == [
             "google-oauth",
             "google-calendar",
         ]

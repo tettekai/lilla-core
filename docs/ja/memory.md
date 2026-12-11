@@ -14,18 +14,10 @@
 
 ## 有効化
 
-`${CONFIG_ROOT}/extensions/memory/extension.yaml` を置くと読み込まれます（書く項目は無いので、
-空のファイルでかまいません）。整理した結果を notes へ書くため `requires = ("notes",)` を持ち、
-[notes](notes.md) のディレクトリも置く必要があります（無い・`enabled: false` なら起動時に落ちます）。
-
-```bash
-LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
-for name in notes memory; do
-  cp -r "$LILLA_CORE/extensions/$name/config_template" "$CONFIG_ROOT/extensions/$name"
-done
-```
-
-以前は notes と同じ標準機能で常に読み込まれていました。今はディレクトリを置かないと読み込まれません。
+memory は notes と同じビルトイン拡張で、常に読み込まれます（無効にはできません）。書く設定は無いので、
+`${CONFIG_ROOT}/extensions/memory/` は置かなくてかまいません（置くなら空の `extension.yaml` でよく、
+`enabled: false` や `module` を書くと起動時に落ちます）。整理した結果を notes へ書くため
+`requires = ("notes",)` を持ちます（notes もビルトインなので、常にそろっています）。
 
 会話で使うかどうかは、ダッシュボードの設定 `use_in_conversation`（既定はオン）で
 決めます。

@@ -108,7 +108,7 @@ class TestGoogleOAuthComposition:
             monkeypatch.setenv("CONFIG_ROOT", str(oauth_only_config_root))
             loaded = ext_mod.load_extensions()
 
-        assert [e.name for e in loaded] == ["google-oauth"]
+        assert [e.name for e in loaded if e.name not in ("notes", "memory")] == ["google-oauth"]
 
 
 class TestGoogleOAuthLocales:

@@ -37,8 +37,9 @@ it and how to set up the bot on the Discord side.
 ## Extensions
 
 Each extension is loaded at startup when its `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`
-exists. An extension without a directory is not loaded (this includes the `notes` store and
-`memory`). With nothing there, the core runs on its own as a Discord bot. The core decides the load
+exists. An extension without a directory is not loaded. The built-in extensions (the `notes` store
+and `memory`) are the exception: they are always loaded, and run with their defaults when they have
+no directory. With nothing there, the core runs as a Discord bot with only the built-in extensions. The core decides the load
 order from each extension's `requires` (the extensions it depends on), then by name.
 
 ```yaml

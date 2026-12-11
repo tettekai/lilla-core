@@ -153,6 +153,15 @@ def config_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+#: ビルトイン拡張（ディレクトリが無くても常に読み込まれる）の既定のロード順。
+_BUILTINS = ["notes", "memory"]
+
+
+def _names(extensions) -> list[str]:
+    """拡張の名前をロード順に並べ、ビルトイン拡張を除いたリストを返す。"""
+    return [e.name for e in extensions if e.name not in _BUILTINS]
+
+
 def _write_ext(config_root: Path, name: str, text: str = "") -> Path:
     """`extensions/<name>/extension.yaml` に生のテキストを書く。"""
     directory = config_root / "extensions" / name
@@ -165,11 +174,52 @@ def _write_ext(config_root: Path, name: str, text: str = "") -> Path:
 class TestLoadExtensions:
     """`load_extensions()` が設定ディレクトリから拡張を読み込むこと。"""
 
-    def test_no_extensions_dir_loads_nothing(self, config_root: Path) -> None:
-        """`extensions/` が無ければ 0 個で、素の `AppConfig` が据えられる（コア単体起動）。"""
-        assert ext_module.load_extensions() == []
-        assert ext_module.get_extensions() == []
-        assert type(config_module().get_config()) is config_module().AppConfig
+    def test_no_extensions_dir_loads_only_builtins(self, config_root: Path) -> None:
+        """`extensions/` が無ければビルトイン拡張だけを既定値で読み込む。"""
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+        assert [e.name for e in ext_module.get_extensions()] == _BUILTINS
+        assert config_module().get_config().extensions.notes.max_content_chars == 1_000_000
+
+    def test_builtin_extension_yaml_config_is_read(self, config_root: Path) -> None:
+        """ビルトイン拡張でも `extension.yaml` を置けば `config` を読む。"""
+        from lilla_core.testing import write_extension_yaml
+
+        write_extension_yaml(config_root, "notes", {"max_read_chars": 1234})
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+        assert config_module().get_config().extensions.notes.max_read_chars == 1234
+
+    def test_builtin_directory_without_extension_yaml_is_allowed(
+        self, config_root: Path
+    ) -> None:
+        """ビルトイン拡張のディレクトリは `extension.yaml` が無くても既定値で読み込む。"""
+        (config_root / "extensions" / "notes" / "tools").mkdir(parents=True)
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("enabled: false\n", "built-in extension and cannot be disabled"),
+            ("module: lilla_core.extensions.notes\n", "built-in extension and its module"),
+            ("module:\n", "built-in extension and its module"),
+        ],
+    )
+    @pytest.mark.parametrize("name", _BUILTINS)
+    def test_builtin_cannot_be_disabled_or_replaced(
+        self, name: str, text: str, message: str, config_root: Path
+    ) -> None:
+        """ビルトイン拡張の `extension.yaml` に `enabled: false` か `module` があれば落とす。"""
+        _write_ext(config_root, name, text)
+
+        with pytest.raises(ValueError, match=message):
+            ext_module.load_extensions()
+
+    def test_builtin_enabled_true_is_allowed(self, config_root: Path) -> None:
+        """`enabled: true` は書いてもよい（既定と同じため）。"""
+        _write_ext(config_root, "memory", "enabled: true\n")
+
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
 
     def test_loads_module_and_config(
         self, config_root: Path, register_module, make_extension
@@ -187,7 +237,7 @@ class TestLoadExtensions:
 
         loaded = ext_module.load_extensions()
 
-        assert [e.name for e in loaded] == ["my-cfg"]
+        assert _names(loaded) == ["my-cfg"]
         assert config_module().get_config().extensions.my_cfg.value == "set"
 
     @pytest.mark.parametrize("text", ["", "# comment only\n", "{}\n", "config:\n", "config: {}\n"])
@@ -214,7 +264,7 @@ class TestLoadExtensions:
         )
         _write_ext(config_root, "short-demo")
 
-        assert [e.name for e in ext_module.load_extensions()] == ["short-demo"]
+        assert _names(ext_module.load_extensions()) == ["short-demo"]
 
     def test_non_official_without_module_raises(self, config_root: Path) -> None:
         """公式拡張パックに無い名前で `module` を省略すると、書くよう案内して落とす。"""
@@ -259,8 +309,8 @@ class TestLoadExtensions:
             ext_module.load_extensions()
 
     def test_directory_without_extension_yaml_raises(self, config_root: Path) -> None:
-        """`extension.yaml` の無いディレクトリは（notes でも）起動エラー。"""
-        (config_root / "extensions" / "notes" / "tools").mkdir(parents=True)
+        """ビルトイン以外で `extension.yaml` の無いディレクトリは起動エラー。"""
+        (config_root / "extensions" / "files" / "tools").mkdir(parents=True)
 
         with pytest.raises(ValueError, match="has no extension.yaml"):
             ext_module.load_extensions()
@@ -274,7 +324,7 @@ class TestLoadExtensions:
         (config_root / "extensions" / "README.md").write_text("memo", encoding="utf-8")
         (config_root / "extensions" / ".git").mkdir()
 
-        assert [e.name for e in ext_module.load_extensions()] == ["a"]
+        assert _names(ext_module.load_extensions()) == ["a"]
 
     @pytest.mark.parametrize(
         ("text", "message"),
@@ -307,7 +357,7 @@ class TestLoadExtensions:
         )
         (path.parent / "tools").mkdir()
 
-        assert ext_module.load_extensions() == []
+        assert _names(ext_module.load_extensions()) == []
 
     def test_unknown_config_key_raises(
         self, config_root: Path, register_module, make_extension
@@ -344,7 +394,7 @@ class TestLoadExtensions:
             ext_module.load_extensions()
 
         write_extension_yaml(config_root, "a", {}, module="pack_a")
-        assert [e.name for e in ext_module.load_extensions()] == ["a"]
+        assert _names(ext_module.load_extensions()) == ["a"]
 
     def test_config_must_be_a_mapping(
         self, config_root: Path, register_module, make_extension
@@ -413,7 +463,7 @@ class TestLoadExtensions:
         register_module("pack_a", extension=make_extension("a"))
         _write_ext(other, "a", "module: pack_a\n")
 
-        assert [e.name for e in ext_module.load_extensions(other)] == ["a"]
+        assert _names(ext_module.load_extensions(other)) == ["a"]
 
     def test_config_root_from_dotenv(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, register_module, make_extension
@@ -497,7 +547,7 @@ class TestLoadExtensions:
             ext_module.load_extensions()
 
         messages = [r.getMessage() for r in caplog.records]
-        assert "Extensions loaded: a" in messages
+        assert "Extensions loaded: a, notes, memory" in messages
         assert "Extensions disabled: off" in messages
 
 
@@ -564,7 +614,7 @@ class TestSortByRequires:
 
         loaded = ext_module.load_extensions()
 
-        assert [e.name for e in loaded] == ["google-oauth", "a-calendar"]
+        assert _names(loaded) == ["google-oauth", "a-calendar"]
 
     def test_unrelated_extensions_are_sorted_by_name(self, make_extension) -> None:
         """依存で前後が決まらないものは名前の昇順（渡した順には依らない）。"""
@@ -663,17 +713,19 @@ class TestOfficialExtensionTemplates:
         assert config_module().get_config().extensions.notes.max_content_chars == 1_000_000
 
     def test_memory_requires_notes(self, config_root: Path) -> None:
-        """notes を置かずに memory だけを置くと、notes を置くよう案内して落とす。"""
+        """memory は notes を requires し、notes の後ろにロードされる。"""
+        from lilla_core.extensions.memory import extension as memory
+
+        assert memory.requires == ("notes",)
         self._copy_templates(config_root, ("memory",))
 
-        with pytest.raises(ValueError, match="'memory' requires extension 'notes'"):
-            ext_module.load_extensions()
+        assert [e.name for e in ext_module.load_extensions()] == _BUILTINS
 
     def test_diary_does_not_require_notes(self, config_root: Path) -> None:
         """diary は notes が無くても読み込める（清書は notes が無ければ書かないだけ）。"""
         self._copy_templates(config_root, ("diary",))
 
-        assert [e.name for e in ext_module.load_extensions()] == ["diary"]
+        assert _names(ext_module.load_extensions()) == ["diary"]
 
 
 # ---------------------------------------------------------------------------

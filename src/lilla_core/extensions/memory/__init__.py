@@ -1,9 +1,9 @@
 """memory 拡張のメモリ（会話で覚えておきたいことを記録し、夜間に整理して notes へ残す）。
 
 コア本体の会話メモリ（`services/memory_manager.py` の会話履歴・ユーザーメモ・セッション
-メモリ）とは別物で、こちらは「memory 拡張のメモリ」。`${CONFIG_ROOT}/extensions/memory/extension.yaml` を
-置いて読み込み、記録の整理先に notes を使うため `requires = ("notes",)` を持つ（notes も
-置く必要がある）。会話で使うかどうかはダッシュボードの設定
+メモリ）とは別物で、こちらは「memory 拡張のメモリ」。ビルトイン拡張で
+常に読み込み（無効化できない）、記録の整理先に notes を使うため `requires = ("notes",)` を持つ
+（notes もビルトインなので常にそろう）。会話で使うかどうかはダッシュボードの設定
 `use_in_conversation`（既定はオン）で決める。
 
 この拡張が持つもの:

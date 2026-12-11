@@ -85,6 +85,12 @@ EXTENSION_YAML = "extension.yaml"
 #: `extension.yaml` のトップレベルに書けるキー。
 EXTENSION_YAML_KEYS = frozenset({"config", "module", "enabled"})
 
+#: ビルトイン拡張（公式拡張パックのうち、常に読み込み無効化できないもの）の名前。
+#: `${CONFIG_ROOT}/extensions/<名前>/` や `extension.yaml` が無くても既定値で読み込み、
+#: 置いてあればほかの拡張と同じように `config` を読む。`extension.yaml` に `module` か
+#: `enabled: false` を書くと起動時に落とす。
+BUILTIN_EXTENSIONS = ("notes", "memory")
+
 #: 廃止した `lilla.yaml` のトップレベルのキー。残っていたら起動時に落とす。
 REMOVED_LILLA_YAML_KEYS = ("extension_modules", "extensions")
 
@@ -1733,6 +1739,7 @@ class ExtensionYaml:
         module: `module` に書いた import パス（省略なら `None`）。
         enabled: `enabled`（省略なら `True`）。
         config: `config` に書いた値（省略・`null` なら `None`）。
+        keys: `extension.yaml` に書かれていたトップレベルのキー（ファイルが無ければ空）。
     """
 
     name: str
@@ -1740,6 +1747,7 @@ class ExtensionYaml:
     module: str | None
     enabled: bool
     config: Any
+    keys: frozenset[str] = frozenset()
 
     @property
     def module_path(self) -> str:
@@ -1773,6 +1781,8 @@ def read_extension_yaml(directory: Path) -> ExtensionYaml:
 
     path = directory / EXTENSION_YAML
     if not path.is_file():
+        if directory.name in BUILTIN_EXTENSIONS:
+            return _builtin_default_entry(directory)
         raise ValueError(
             f"Extension directory {directory} has no {EXTENSION_YAML}. Every directory under "
             f"${{CONFIG_ROOT}}/{EXTENSIONS_DIR}/ must have one (copy the extension's config "
@@ -1804,7 +1814,50 @@ def read_extension_yaml(directory: Path) -> ExtensionYaml:
         module=module.strip() if isinstance(module, str) else None,
         enabled=enabled,
         config=data.get("config"),
+        keys=frozenset(str(key) for key in data),
     )
+
+
+def _builtin_default_entry(directory: Path) -> ExtensionYaml:
+    """`extension.yaml` を置いていないビルトイン拡張の既定の内容を返す。"""
+    return ExtensionYaml(
+        name=directory.name,
+        path=directory / EXTENSION_YAML,
+        module=None,
+        enabled=True,
+        config=None,
+    )
+
+
+def _with_builtin_extensions(config_root: Path, entries: list[ExtensionYaml]) -> list[ExtensionYaml]:
+    """走査した `extension.yaml` にビルトイン拡張を足し、ビルトインの書き方を検証する。
+
+    ディレクトリを置いていないビルトイン拡張は既定値で足す。ビルトイン拡張は
+    無効化できず、モジュールも差し替えられないため、`extension.yaml` に `module` か
+    `enabled: false` があれば落とす。
+
+    Raises:
+        ValueError: ビルトイン拡張の `extension.yaml` に `module` か `enabled: false` がある場合。
+    """
+    found = {entry.name for entry in entries}
+    for entry in entries:
+        if entry.name not in BUILTIN_EXTENSIONS:
+            continue
+        if "module" in entry.keys:
+            raise ValueError(
+                f"{entry.path}: '{entry.name}' is a built-in extension and its module "
+                "cannot be changed. Remove 'module'"
+            )
+        if not entry.enabled:
+            raise ValueError(
+                f"{entry.path}: '{entry.name}' is a built-in extension and cannot be "
+                "disabled. Remove 'enabled: false'"
+            )
+    root = extensions_dir(config_root)
+    missing = [
+        _builtin_default_entry(root / name) for name in BUILTIN_EXTENSIONS if name not in found
+    ]
+    return sorted([*entries, *missing], key=lambda entry: entry.name)
 
 
 def scan_extension_dirs(config_root: Path) -> list[ExtensionYaml]:
@@ -2051,7 +2104,9 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
     """`${CONFIG_ROOT}/extensions/` の拡張を読み込んで登録し、設定を合成する。
 
     `extensions/` 直下のディレクトリはどれも `extension.yaml` を持たなければならず、
-    `enabled: false` のものを除いて拡張を import する。`module` を省略したら
+    `enabled: false` のものを除いて拡張を import する。ただしビルトイン拡張
+    （`BUILTIN_EXTENSIONS`）はディレクトリや `extension.yaml` が無くても既定値で常に読み込み、
+    `module` と `enabled: false` は書けない。`module` を省略したら
     公式拡張パックの `lilla_core.extensions.<名前>` を使う。読み込んだ拡張の `name` は
     ディレクトリ名と一致しなければならない。ロード順は `requires` から決める
     （`_sort_by_requires()`。依存先が先、前後が決まらないものは名前の昇順）。
@@ -2078,7 +2133,7 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
         TypeError: `extension` が `Extension` インスタンスでない場合。
         ValueError: 廃止した環境変数 `LILLA_EXTENSIONS`・`lilla.yaml` の
             `extension_modules` / `extensions:` が残っている場合、`extension.yaml` が
-            無い・不正な場合、ディレクトリ名と `name` が違う場合、名前または貢献キーが
+            無い・不正な場合（ビルトイン拡張の `module` / `enabled: false` を含む）、ディレクトリ名と `name` が違う場合、名前または貢献キーが
             衝突している場合、`requires` の依存先が無い・止めてある・循環している場合、
             `required_*()` が誰も提供しない名前を要求した場合、
             または `default_prompt()` の形が不正な場合。
@@ -2089,7 +2144,7 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
     root = Path(config_root) if config_root is not None else _config_root(file_values)
     _reject_removed_lilla_yaml_keys(root)
 
-    entries = scan_extension_dirs(root)
+    entries = _with_builtin_extensions(root, scan_extension_dirs(root))
     enabled = [entry for entry in entries if entry.enabled]
     disabled = frozenset(entry.name for entry in entries if not entry.enabled)
     loaded = [_import_extension(entry) for entry in enabled]

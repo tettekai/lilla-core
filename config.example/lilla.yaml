@@ -3,7 +3,7 @@
 # 下はすべて既定値（未設定なら `{config_root}/prompt/<種類>` を読む）。ディレクトリや
 # ファイルが無ければ空のプロンプトとして扱い、起動は落ちない。
 # 拡張はここではなく、拡張ごとに ${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml を置いて
-# 有効にする（notes / memory も同じ）。`extension_modules` とトップレベルの `extensions:` は
+# 有効にする（ビルトインの notes / memory は常に読み込み、設定を変えるときだけ置く）。`extension_modules` とトップレベルの `extensions:` は
 # 廃止したため、書くと起動時に落ちる。ひな形は各公式拡張パッケージの config_template/ にある。
 
 prompt:

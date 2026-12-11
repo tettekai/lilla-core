@@ -1,7 +1,7 @@
 # ノート置き場（公式拡張パック）
 
 ノート置き場（`notes`）は、設定なしで使えるテキストの置き場所です。lilla-core の公式拡張パックの
-拡張で、`${CONFIG_ROOT}/extensions/notes/extension.yaml` を置くと有効になります。中身はディスク上の bare Git リポジトリに置いた
+ビルトイン拡張で、常に読み込まれます（無効にはできません）。設定を変えるときだけ `${CONFIG_ROOT}/extensions/notes/extension.yaml` を置きます。中身はディスク上の bare Git リポジトリに置いた
 「パス + 本文」のファイル群で、1 回の書き込みが 1 コミットになります（作成・更新日時はコミットの
 時刻から決めます）。次の 4 通りで使います。
 
@@ -69,13 +69,14 @@ Git 版は移行の仕組みを持たず、これらのコレクションは読�
 ### 以前の構成からの移行
 
 以前の notes は標準機能で、`lilla.yaml` に何も書かなくても常に読み込まれ、設定は `lilla.yaml` の
-`extensions.notes` に書いていました。今は `${CONFIG_ROOT}/extensions/notes/extension.yaml` を置かないと
-読み込まれません。`extensions.notes` に書いていた項目は、その `extension.yaml` の `config:` へ移して
+`extensions.notes` に書いていました。今も常に読み込まれますが、設定は `${CONFIG_ROOT}/extensions/notes/extension.yaml` に
+書きます。`extensions.notes` に書いていた項目は、その `extension.yaml` の `config:` へ移して
 ください（`lilla.yaml` に `extensions:` が残っていると起動時に落ちます）。
 
 ## 設定
 
-`extensions/notes/extension.yaml` の `config:` に書きます。項目はどれも任意で、`config:` ごと省略できます。
+`extensions/notes/extension.yaml` の `config:` に書きます。項目はどれも任意で、`config:` ごと（ディレクトリごと）省略できます。
+`extension.yaml` に `enabled: false` や `module` を書くと起動時に落ちます。
 
 ```yaml
 # ${CONFIG_ROOT}/extensions/notes/extension.yaml

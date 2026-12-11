@@ -1,7 +1,7 @@
 """ディスク上の bare Git リポジトリに保存する汎用のノート置き場（公式拡張パックの `notes` 拡張）。
 
-`${CONFIG_ROOT}/extensions/notes/extension.yaml` を置いて読み込む。`memory` 拡張がこの拡張を
-`requires` する。
+ビルトイン拡張で常に読み込む（無効化できない）。`${CONFIG_ROOT}/extensions/notes/extension.yaml` は
+設定を変えるときだけ置く。`memory` 拡張がこの拡張を `requires` する。
 
 設定なしで使えるテキストの置き場所で、中身は「パス + 本文 + 更新日時」を持つ仮想の
 ファイルシステムで、1 回の書き込みが 1 コミットになる。LLM からは `files` 拡張と同じ形のツール（`llm_notes_list` /

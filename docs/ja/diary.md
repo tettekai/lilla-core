@@ -18,9 +18,8 @@ LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_cor
 cp -r "$LILLA_CORE/extensions/diary/config_template" "$CONFIG_ROOT/extensions/diary"
 ```
 
-清書を notes に保存するなら、[notes](notes.md) のディレクトリも置きます。diary は notes を
-`requires` しないので、notes が無くても起動はしますが、清書がオンのままだと清書タスクが
-エラー通知を出します（清書を使わないなら、ダッシュボードの設定で保存先をオフにします）。
+清書の保存先の [notes](notes.md) はビルトイン拡張で常に読み込まれるため、別に置くものはありません
+（清書を使わないなら、ダッシュボードの設定で保存先をオフにします）。
 
 ツール YAML とタスク YAML は拡張に同梱しているので、`${CONFIG_ROOT}/tools` に置かなくても
 次のものが読み込まれます（変えるときは `${CONFIG_ROOT}/extensions/diary/tools/` に同じ stem の

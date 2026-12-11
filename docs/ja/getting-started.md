@@ -127,12 +127,8 @@ config:
   repo_path: /app/data/notes.git
 ```
 
-```yaml
-# 変更後: ${CONFIG_ROOT}/extensions/memory/extension.yaml（空でよい）
-```
-
 - ディレクトリ名は拡張の `name` です（`google_oauth` ではなく `google-oauth`）
-- 以前は常に読み込まれていた `notes` と `memory` も、ディレクトリを置かないと読み込まれません
+- `notes` と `memory` はビルトイン拡張で、今も常に読み込まれます。設定を変えるときだけディレクトリを置きます
 - `${CONFIG_ROOT}/extensions/<拡張名>/tools/` に同梱ツールの上書きを置いていた場合は、
   同じディレクトリに `extension.yaml` も置きます（無いと起動時に落ちます）
 

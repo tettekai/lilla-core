@@ -58,15 +58,17 @@ config:
 ```
 
 - `extensions/` 直下のディレクトリは、どれも `extension.yaml` が必須です。無ければ起動時に
-  落ちます（`notes` / `memory` も同じです）。直下のファイルと、`.` で始まるディレクトリは見ません
+  落ちます（ビルトイン拡張の `notes` / `memory` だけは例外で、無くてもかまいません）。直下のファイルと、`.` で始まるディレクトリは見ません
 - 空の `extension.yaml`（空ファイル・コメントだけ・`{}`）は、すべて既定値として受け付けます
 - トップレベルや `config` に未知のキーがあれば、場所を示して起動時に落ちます
 - ディレクトリ名と拡張の `name` が違う・`module` を import できない・`module` を省略したのに
   公式拡張パックに同じ名前の拡張が無い、のどれも起動時に落ちます
 - 設定ディレクトリは `sys.path` に加えません。`module` は、インストール済みのパッケージか
   `PYTHONPATH` の通った場所のものを書きます
-- ノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）も普通の拡張で、
-  ディレクトリを置いたときだけ読み込まれます。`memory` は `notes` に依存します
+- ノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）はビルトイン拡張で、
+  ディレクトリが無くても常に読み込まれ、既定値で動きます。置けばほかの拡張と同じように `config:` を
+  読みます。無効にはできず、`extension.yaml` に `enabled: false` や `module` を書くと起動時に落ちます。
+  `memory` は `notes` に依存します
 
 公式拡張パックの拡張は、パッケージに `extension.yaml` の雛形を同梱しています
 （`Extension.config_template_dir()` が返すディレクトリ。`lilla_core/extensions/<パッケージ名>/config_template/`）。
@@ -75,8 +77,7 @@ config:
 ```bash
 LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
 mkdir -p "$CONFIG_ROOT/extensions"
-cp -r "$LILLA_CORE/extensions/notes/config_template" "$CONFIG_ROOT/extensions/notes"
-cp -r "$LILLA_CORE/extensions/memory/config_template" "$CONFIG_ROOT/extensions/memory"
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
 ```
 
 自作の拡張でも、`config_template_dir()` で雛形のディレクトリを返しておくと、導入する人が
