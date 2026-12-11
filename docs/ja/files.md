@@ -11,40 +11,42 @@
 
 ## 有効化
 
-`lilla.yaml` の `extension_modules` に並べます。
+`${CONFIG_ROOT}/extensions/files/extension.yaml` を置きます。同梱の雛形をコピーして編集するのが
+簡単です（[拡張の読み込み](extensions.md#拡張の読み込み)）。公式拡張パックの拡張なので `module` は
+省略できます。
 
-```yaml
-extension_modules:
-  - files  # フルパスでも同じ: lilla_core.extensions.files
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
 ```
 
-他の拡張と並べる場合も順番は問いません。
+他の拡張には依存しません。
 
 ## 設定
 
 ```yaml
-extensions:
-  files:
-    # 読み取りだけを許すディレクトリ。
-    read_only_dirs:
-      - /srv/lilla/docs
-      # UNC パスやマウント先も、OS がそのまま開けるパスならそのまま書ける。
-      # - '\\nas\share\manuals'
-    # 読み取りと書き込みを許すディレクトリ。
-    writable_dirs:
-      - /srv/lilla/notes
-      # LLM から指すときの名前（既定はパスの末尾の要素）を変えたいときは辞書で書く。
-      - path: /home/me/Documents/lilla
-        name: mydocs
-    # file_read で一度に返す最大の文字数（既定 100000）。
-    max_read_chars: 100000
+# ${CONFIG_ROOT}/extensions/files/extension.yaml
+config:
+  # 読み取りだけを許すディレクトリ。
+  read_only_dirs:
+    - /srv/lilla/docs
+    # UNC パスやマウント先も、OS がそのまま開けるパスならそのまま書ける。
+    # - '\\nas\share\manuals'
+  # 読み取りと書き込みを許すディレクトリ。
+  writable_dirs:
+    - /srv/lilla/notes
+    # LLM から指すときの名前（既定はパスの末尾の要素）を変えたいときは辞書で書く。
+    - path: /home/me/Documents/lilla
+      name: mydocs
+  # file_read で一度に返す最大の文字数（既定 100000）。
+  max_read_chars: 100000
 ```
 
 | 設定 | 内容 |
 |------|------|
-| `extensions.files.read_only_dirs` | 読み取りだけを許すディレクトリのリスト（既定は空） |
-| `extensions.files.writable_dirs` | 読み取りと書き込みを許すディレクトリのリスト（既定は空） |
-| `extensions.files.max_read_chars` | `llm_file_read` で一度に返す最大の文字数（既定 `100000`） |
+| `config.read_only_dirs` | 読み取りだけを許すディレクトリのリスト（既定は空） |
+| `config.writable_dirs` | 読み取りと書き込みを許すディレクトリのリスト（既定は空） |
+| `config.max_read_chars` | `llm_file_read` で一度に返す最大の文字数（既定 `100000`） |
 
 - 各要素はパスの文字列か、`path` と `name` を持つ辞書で書きます。パスは絶対パスで書きます
   （相対パス・空文字・`smb://` などの URL 形式は起動時に落ちます）。パスが今あるかどうかは

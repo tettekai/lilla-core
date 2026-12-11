@@ -98,21 +98,21 @@ class TestTargets:
         assert item["page_hash"] == "#/habits"
 
     def test_kind_and_settings_hash_follow_the_module(self) -> None:
-        """標準機能は全般と同じ並び、公式拡張パックとそれ以外は拡張機能の下に置く。"""
+        """notes も含め、公式拡張パックとそれ以外はどれも拡張機能の下に置く。"""
         from lilla_core.core.extension import Extension
 
         def _ext(module: str, name: str):
             cls = type("Ext", (Extension,), {"__module__": module, "name": name})
             return cls()
 
-        builtin = _ext("lilla_core.extensions.notes", "notes")
+        notes = _ext("lilla_core.extensions.notes", "notes")
         official = _ext("lilla_core.extensions.diary", "diary")
         external = _ext("habits", "habits")
 
-        assert [svc.extension_kind(e) for e in (builtin, official, external)] == [
-            "builtin", "official", "external",
+        assert [svc.extension_kind(e) for e in (notes, official, external)] == [
+            "official", "official", "external",
         ]
-        assert svc.settings_hash_of(builtin) == "#/settings/notes"
+        assert svc.settings_hash_of(notes) == "#/settings/extensions/notes"
         assert svc.settings_hash_of(official) == "#/settings/extensions/diary"
         assert svc.settings_hash_of(external) == "#/settings/extensions/habits"
 

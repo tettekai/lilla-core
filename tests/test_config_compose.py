@@ -1,7 +1,8 @@
 """`compose_config()` による設定合成のテスト。
 
-拡張が `config_models()` / `env_fields()` で申告した差分を、コアが起動時に 1 つの
-`AppConfig` へ組む。YAML セクションは `pydantic.create_model` で `ExtensionsConfig` に
+拡張が `config_model()` / `env_fields()` で申告した差分を、コアが起動時に 1 つの
+`AppConfig` へ組む（セクションの値は各拡張の `extension.yaml` の `config:` を
+`compose_config()` の第 3 引数で渡す）。YAML セクションは `pydantic.create_model` で `ExtensionsConfig` に
 足して `cfg.extensions` の下へ置き、秘匿フィールドは `EnvConfig` に足し、OS 変数名の
 マッピングも合わせて延ばす。
 
@@ -105,10 +106,10 @@ class TestComposeSections:
     """拡張が申告した YAML セクションの合成（`extensions:` の下）。"""
 
     def test_section_is_readable_as_typed_model(self, config_root) -> None:
-        """申告したセクションが `extensions:` の下の YAML から型付きで読める。"""
-        config_root("extensions:\n  media:\n    default: idle.png\n    reset_minutes: 30\n")
+        """渡した `config` の値が、申告したセクションのモデルとして型付きで読める。"""
+        config_root()
 
-        cfg = compose_config({"media": MediaConfig}, {})
+        cfg = compose_config({"media": MediaConfig}, {}, {'media': {'default': 'idle.png', 'reset_minutes': 30}})
 
         assert isinstance(cfg.extensions.media, MediaConfig)
         assert cfg.extensions.media.default == "idle.png"
@@ -153,11 +154,11 @@ class TestComposeSections:
         assert [error["loc"] for error in exc_info.value.errors()] == [("extensions",)]
 
     def test_required_section_missing_under_extensions_fails(self, config_root) -> None:
-        """`extensions:` はあっても必須セクションが無ければ、その位置を示して落ちる。"""
-        config_root("extensions:\n  media:\n    default: a.png\n")
+        """ほかの節の値はあっても必須セクションが無ければ、その位置を示して落ちる。"""
+        config_root()
 
         with pytest.raises(ValidationError) as exc_info:
-            compose_config({"habits": HabitsConfig, "media": MediaConfig}, {})
+            compose_config({"habits": HabitsConfig, "media": MediaConfig}, {}, {'media': {'default': 'a.png'}})
 
         assert [error["loc"] for error in exc_info.value.errors()] == [
             ("extensions", "habits")
@@ -165,30 +166,26 @@ class TestComposeSections:
 
     def test_section_with_required_field_is_read_when_present(self, config_root) -> None:
         """必須フィールドを持つセクションも、YAML にあれば通常どおり読める。"""
-        config_root("extensions:\n  habits:\n    channel: habits-test\n")
+        config_root()
 
-        cfg = compose_config({"habits": HabitsConfig}, {})
+        cfg = compose_config({"habits": HabitsConfig}, {}, {'habits': {'channel': 'habits-test'}})
 
         assert cfg.extensions.habits.channel == "habits-test"
 
     def test_multiple_sections_are_composed_together(self, config_root) -> None:
         """複数セクションをまとめて合成できる。"""
-        config_root(
-            "extensions:\n"
-            "  habits:\n    channel: habits-test\n"
-            "  media:\n    default: a.png\n"
-        )
+        config_root()
 
-        cfg = compose_config({"habits": HabitsConfig, "media": MediaConfig}, {})
+        cfg = compose_config({"habits": HabitsConfig, "media": MediaConfig}, {}, {'habits': {'channel': 'habits-test'}, 'media': {'default': 'a.png'}})
 
         assert cfg.extensions.habits.channel == "habits-test"
         assert cfg.extensions.media.default == "a.png"
 
     def test_section_named_like_a_core_section_does_not_collide(self, config_root) -> None:
         """コア確定の節と同名の拡張セクションも、名前空間が別なので共存できる。"""
-        config_root("extensions:\n  discord:\n    default: ext.png\n")
+        config_root()
 
-        cfg = compose_config({"discord": MediaConfig}, {})
+        cfg = compose_config({"discord": MediaConfig}, {}, {'discord': {'default': 'ext.png'}})
 
         assert cfg.discord.my_user_id == "1"
         assert cfg.extensions.discord.default == "ext.png"
@@ -205,7 +202,7 @@ class TestComposeSections:
         """申告した節をトップレベルに書いたままだと、移し忘れとして起動時に落とす。"""
         config_root("media:\n  default: idle.png\n")
 
-        with pytest.raises(ValidationError, match="must be placed under 'extensions:'.*media"):
+        with pytest.raises(ValidationError, match="extension.yaml.*media"):
             compose_config({"media": MediaConfig}, {})
 
     def test_core_named_section_at_top_level_is_the_core_one(self, config_root) -> None:
@@ -224,25 +221,25 @@ class TestComposeSections:
 
 
 class TestExtensionsSection:
-    """`extensions:` 節そのものの扱い。"""
+    """`cfg.extensions` そのものの扱い。"""
 
     def test_unknown_key_under_extensions_fails(self, config_root) -> None:
-        """ロードしていない拡張の節が `extensions:` の下にあれば起動時に落とす。"""
-        config_root("extensions:\n  media:\n    default: a.png\n  leftover:\n    x: 1\n")
+        """ロードしていない拡張の節の値が渡されたら起動時に落とす。"""
+        config_root()
 
         with pytest.raises(ValidationError) as exc_info:
-            compose_config({"media": MediaConfig}, {})
+            compose_config({"media": MediaConfig}, {}, {'media': {'default': 'a.png'}, 'leftover': {'x': 1}})
 
         assert [error["loc"] for error in exc_info.value.errors()] == [
             ("extensions", "leftover")
         ]
 
     def test_unknown_key_fails_without_any_extension(self, config_root) -> None:
-        """拡張が 0 個でも `extensions:` の下に何か書いてあれば落とす。"""
-        config_root("extensions:\n  google:\n    client_id: x\n")
+        """拡張が 0 個でも節の値が渡されたら落とす。"""
+        config_root()
 
         with pytest.raises(ValidationError) as exc_info:
-            compose_config({}, {})
+            compose_config({}, {}, {'google': {'client_id': 'x'}})
 
         assert [error["loc"] for error in exc_info.value.errors()] == [
             ("extensions", "google")
@@ -257,13 +254,14 @@ class TestExtensionsSection:
         assert type(cfg.extensions) is _config_module.ExtensionsConfig
         assert cfg.extensions.model_dump() == {}
 
-    def test_empty_extensions_key_is_accepted(self, config_root) -> None:
-        """中身の無い `extensions:`（YAML の null）は空の節として扱う。"""
-        config_root("extensions:\n")
 
-        cfg = compose_config({"media": MediaConfig}, {})
+    @pytest.mark.parametrize("extra", ["extensions:\n", "extensions:\n  media: {}\n", "extension_modules: []\n"])
+    def test_removed_keys_in_lilla_yaml_fail(self, config_root, extra: str) -> None:
+        """`lilla.yaml` の `extensions:` / `extension_modules` は、拡張をロードしなくても落とす。"""
+        config_root(extra)
 
-        assert cfg.extensions.media.reset_minutes == 5
+        with pytest.raises(ValueError, match="is no longer supported.*extension.yaml"):
+            compose_config({}, {})
 
 
 # ---------------------------------------------------------------------------
@@ -372,8 +370,8 @@ class TestGetSection:
 
     def test_returns_declared_section_as_model(self, config_root) -> None:
         """申告したセクションを、そのモデルの型で返す。"""
-        config_root("extensions:\n  media:\n    default: idle.png\n")
-        cfg = compose_config({"media": MediaConfig}, {})
+        config_root()
+        cfg = compose_config({"media": MediaConfig}, {}, {'media': {'default': 'idle.png'}})
 
         section = _config_module.get_section("media", MediaConfig, config=cfg)
 
@@ -383,8 +381,8 @@ class TestGetSection:
 
     def test_accepts_the_extension_name(self, config_root) -> None:
         """拡張の `name`（ハイフン入り）を渡しても、導いた節名で引ける。"""
-        config_root("extensions:\n  google_oauth:\n    default: g.png\n")
-        cfg = compose_config({"google_oauth": MediaConfig}, {})
+        config_root()
+        cfg = compose_config({"google_oauth": MediaConfig}, {}, {'google_oauth': {'default': 'g.png'}})
 
         by_name = _config_module.get_section("google-oauth", MediaConfig, config=cfg)
         by_section = _config_module.get_section("google_oauth", MediaConfig, config=cfg)
@@ -411,8 +409,8 @@ class TestGetSection:
 
     def test_defaults_to_process_config(self, config_root) -> None:
         """`config` を省略すると `get_config()` から読む。"""
-        config_root("extensions:\n  media:\n    reset_minutes: 42\n")
-        cfg = compose_config({"media": MediaConfig}, {})
+        config_root()
+        cfg = compose_config({"media": MediaConfig}, {}, {'media': {'reset_minutes': 42}})
         _config_module.set_config(cfg)
         try:
             assert _config_module.get_section("media", MediaConfig).reset_minutes == 42
@@ -429,8 +427,8 @@ class TestGetSection:
 
     def test_wrong_model_fails(self, config_root) -> None:
         """実際の値が渡したモデルのインスタンスでなければ落とす。"""
-        config_root("extensions:\n  media:\n    default: idle.png\n")
-        cfg = compose_config({"media": MediaConfig}, {})
+        config_root()
+        cfg = compose_config({"media": MediaConfig}, {}, {'media': {'default': 'idle.png'}})
 
         with pytest.raises(ValueError, match="is a MediaConfig, not HabitsConfig"):
             _config_module.get_section("media", HabitsConfig, config=cfg)

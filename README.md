@@ -36,33 +36,31 @@ it and how to set up the bot on the Discord side.
 
 ## Extensions
 
-List module import paths under the top-level `extension_modules` key in `lilla.yaml` and
-they are loaded as extensions at startup. The core decides the load order from each
-extension's `requires` (the extensions it depends on), so the order you write them in does
-not matter. Leave it unset and the core runs on its own as a Discord bot.
+Each extension is loaded at startup when its `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`
+exists. An extension without a directory is not loaded (this includes the `notes` store and
+`memory`). With nothing there, the core runs on its own as a Discord bot. The core decides the load
+order from each extension's `requires` (the extensions it depends on), then by name.
 
 ```yaml
-extension_modules:
-  - google_oauth
-  - google_calendar
-  - diary
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:            # the extension's settings (optional)
+  calendars: []
+# module: my_package.my_extension   # required unless it is an official extension
+# enabled: false                    # turn it off for now
 ```
 
-The former `LILLA_EXTENSIONS` environment variable has been removed. Startup fails if it is
-still set, so move a value such as `LILLA_EXTENSIONS=google_oauth,google_calendar,diary` into
-`lilla.yaml` in the form above.
+`extension_modules` and the top-level `extensions:` in `lilla.yaml`, and the former
+`LILLA_EXTENSIONS` environment variable, have been removed. Startup fails with a message
+pointing to the new location if any of them is still present.
 
 An extension subclasses `lilla_core.core.extension.Extension`, overrides only the methods
 it needs, and exposes itself from its module as `extension = MyExtension()`.
 
-Google OAuth (`lilla_core.extensions.google_oauth`), Google Calendar
-(`lilla_core.extensions.google_calendar`), Google Drive / Sheets
-(`lilla_core.extensions.google_drive`), and local file read / write (`lilla_core.extensions.files`)
-ship with the core as an official extension pack. Each is
-loaded only when listed in `extension_modules`.
-
-The Git-backed notes store (`notes`) is a built-in feature and is always enabled, without
-listing it in `extension_modules` (LLM tools, the dashboard "Notes" page, and the `notes` storage).
+The official extension pack ships with the core: the Git-backed notes store (`notes`),
+long-term memory (`memory`, which needs `notes`), Google OAuth (`google-oauth`), Google Calendar
+(`google-calendar`), Google Drive / Sheets (`google-drive`), local file read / write (`files`),
+and the diary (`diary`). Official extensions may omit `module`, and each ships an
+`extension.yaml` template (the package's `config_template/`).
 
 ## Optional decision helper (Jev)
 

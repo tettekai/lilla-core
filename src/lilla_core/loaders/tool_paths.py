@@ -22,7 +22,7 @@ YAML の `type` が `.` を含む場合は import パスとみなし、ファイ
 パッケージ（PyPI 配布の拡張など）がツールを同梱するための経路で、モジュールは通常の
 import と同じく `sys.modules` に登録され、相対 import も使える。import に失敗した場合は
 ファイルが見つからないときと同じく WARNING を出してそのツールだけスキップする。
-import できるパッケージは `extension_modules` のモジュールと同じ信頼レベルとみなし、
+import できるパッケージは `extension.yaml` で読み込む拡張モジュールと同じ信頼レベルとみなし、
 ディレクトリの検査は行わない。
 
 ツール YAML（`llm_*.yaml` / `task_*.yaml`）は `resolve_tool_configs()` が集める。
@@ -50,7 +50,13 @@ from types import ModuleType
 import yaml
 
 from lilla_core.core.config import get_config
-from lilla_core.core.extension import get_extensions, get_tool_config_roots, get_tool_roots
+from lilla_core.core.extension import (
+    EXTENSION_YAML,
+    get_extensions,
+    get_tool_config_roots,
+    get_tool_roots,
+    read_extension_yaml,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +210,9 @@ def _collect_overrides(
 
     `extensions/` の下のディレクトリはロード済みの拡張の名前でなければならず、
     その `tools/` の YAML はその拡張が同梱したツールの stem でなければならない。
-    `extensions/` の直下のファイルと、`tools/` の YAML 以外のファイルは見ない。
+    `extensions/` の直下のファイル・`.` で始まるディレクトリ・`extension.yaml` で
+    `enabled: false` にして止めている拡張のディレクトリと、`tools/` の YAML 以外の
+    ファイルは見ない。
 
     Returns:
         stem -> 上書きの YAML のパス。
@@ -219,7 +227,9 @@ def _collect_overrides(
     loaded = {ext.name for ext in get_extensions()}
     overrides: dict[str, Path] = {}
     for ext_dir in sorted(base.iterdir()):
-        if not ext_dir.is_dir():
+        if not ext_dir.is_dir() or ext_dir.name.startswith("."):
+            continue
+        if (ext_dir / EXTENSION_YAML).is_file() and not read_extension_yaml(ext_dir).enabled:
             continue
         if ext_dir.name not in loaded:
             raise ValueError(

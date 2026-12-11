@@ -1,0 +1,3 @@
+# diary 拡張の設定（${CONFIG_ROOT}/extensions/diary/extension.yaml）。
+# このファイルに書く項目は無い（設定はダッシュボードで編集する）。空のままでよい。
+# 清書を notes に書くなら notes 拡張も置く。

@@ -11,7 +11,7 @@ Discord ボットとして常駐し、メッセージを受け取って LLM（Ol
 キャラクター設定・特定ドメイン専用のツール（外部サービス連携など）・用途特化の
 HTTP サーバー（機械向けの Bearer API など）といった、利用者ごとに異なる要素はコアには
 含めません。そうした要素は `Extension`（`core/extension.py`）のサブクラスと、起動時に
-読み込む `lilla.yaml` の `extension_modules`（拡張モジュールの import パスのリスト）を通じて外部から拡張できるようにしています
+読み込む `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を通じて外部から拡張できるようにしています
 （[拡張の基本](extensions.md)）。
 
 例外は **観測用ダッシュボード** で、これはコアが持ちます。見せる中身（会話履歴・

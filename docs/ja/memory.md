@@ -1,4 +1,4 @@
-# メモリ（標準機能）
+# メモリ（公式拡張パック）
 
 `memory` 拡張は、会話の中で長期的に覚えておきたいこと（好み・決定事項・約束・学んだことなど）を
 記録し、夜間に整理して [ノート置き場（notes）](notes.md) の `memory/` の下へ長く残す仕組みです。
@@ -14,9 +14,20 @@
 
 ## 有効化
 
-notes と同じ **標準機能** で、`extension_modules` に並べなくても常に読み込まれます
-（`extension_modules` に `memory` / `lilla_core.extensions.memory` を書いていたら、WARNING を出して
-読み飛ばします）。会話で使うかどうかは、ダッシュボードの設定 `use_in_conversation`（既定はオン）で
+`${CONFIG_ROOT}/extensions/memory/extension.yaml` を置くと読み込まれます（書く項目は無いので、
+空のファイルでかまいません）。整理した結果を notes へ書くため `requires = ("notes",)` を持ち、
+[notes](notes.md) のディレクトリも置く必要があります（無い・`enabled: false` なら起動時に落ちます）。
+
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+for name in notes memory; do
+  cp -r "$LILLA_CORE/extensions/$name/config_template" "$CONFIG_ROOT/extensions/$name"
+done
+```
+
+以前は notes と同じ標準機能で常に読み込まれていました。今はディレクトリを置かないと読み込まれません。
+
+会話で使うかどうかは、ダッシュボードの設定 `use_in_conversation`（既定はオン）で
 決めます。
 
 ツール YAML とタスク YAML は拡張に同梱しているので、`${CONFIG_ROOT}/tools` に置かなくても次のものが
@@ -44,7 +55,7 @@ tools:
 ```
 
 MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`entries` に `{content, created_at}` を
-追記順に持つ）です。`lilla.yaml` の `extensions.memory` には今は項目が無く、節ごと省略できます。
+追記順に持つ）です。`extension.yaml` の `config:` に書く項目は今は無く、省略します。
 
 ## notes の `memory/` の構成
 

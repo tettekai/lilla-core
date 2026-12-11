@@ -1,0 +1,13 @@
+# files 拡張の設定（${CONFIG_ROOT}/extensions/files/extension.yaml）。
+# 両方のディレクトリが空ならすべてのアクセスを断る。パスは絶対パスで書く。
+# 各要素はパスの文字列か、LLM から指す名前を付けた {path, name} で書ける。例:
+#   writable_dirs:
+#     - path: /path/to/dir
+#       name: docs
+config:
+  # 読み取りだけを許すディレクトリ
+  read_only_dirs: []
+  # 読み取りと書き込みを許すディレクトリ
+  writable_dirs: []
+  # 一度に返す本文の上限（文字数）
+  max_read_chars: 100000

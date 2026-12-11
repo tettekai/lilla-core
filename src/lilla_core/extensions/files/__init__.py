@@ -1,7 +1,6 @@
 """ローカルのファイルシステム上のテキストファイルを読み書きする拡張（公式拡張パックの 1 つ）。
 
-lilla.yaml の `extension_modules` に `lilla_core.extensions.files`（短縮記法では `files`）として並べる。
-他の拡張には依存しない。
+`${CONFIG_ROOT}/extensions/files/extension.yaml` を置いて読み込む。他の拡張には依存しない。
 
 この拡張が持つもの:
 - `extensions.files` セクションのモデル（`FilesConfig`）とその申告
@@ -76,7 +75,7 @@ class FilesDirectory(BaseModel):
 
 
 class FilesConfig(BaseModel):
-    """lilla.yaml の `extensions.files` セクション。
+    """extension.yaml の `config`（`cfg.extensions.files`）。
 
     `read_only_dirs` / `writable_dirs` はホワイトリストで、指定したディレクトリと
     その配下すべてが対象になる。両方とも空ならすべてのアクセスを拒否する。
@@ -155,6 +154,10 @@ class FilesExtension(Extension):
     def locale_dirs(self) -> list[Path]:
         """エラー通知に出す文言のカタログ（このパッケージの `locales/`）を返す。"""
         return [Path(__file__).resolve().parent / "locales"]
+
+    def config_template_dir(self) -> Path:
+        """`${CONFIG_ROOT}/extensions/<拡張名>/` の雛形（このパッケージの `config_template/`）を返す。"""
+        return Path(__file__).resolve().parent / "config_template"
 
     def file_storages(self) -> dict:
         """ホワイトリストのディレクトリを保存先 `files` として申告する。

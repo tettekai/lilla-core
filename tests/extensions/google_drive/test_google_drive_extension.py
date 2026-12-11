@@ -26,20 +26,18 @@ _TOOL_STEMS = {
 
 @pytest.fixture
 def drive_config_root(tmp_path: Path) -> Path:
-    """OAuth と Drive の節だけを持つ最小構成の `lilla.yaml` を書いたディレクトリ。"""
-    from lilla_core.testing import write_minimal_lilla_yaml
+    """OAuth と Drive の `extension.yaml` だけを持つ最小構成のディレクトリ。"""
+    from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
-    write_minimal_lilla_yaml(
+    write_minimal_lilla_yaml(tmp_path)
+    write_extension_yaml(tmp_path, "google-oauth", {"client_id": "gc-id"})
+    write_extension_yaml(
         tmp_path,
-        extra={
-            "extensions": {
-                "google_oauth": {"client_id": "gc-id"},
-                "google_drive": {
-                    "read_only_folders": ["folder-ro"],
-                    "writable_folders": ["folder-rw"],
-                    "write_scope": "full",
-                },
-            }
+        "google-drive",
+        {
+            "read_only_folders": ["folder-ro"],
+            "writable_folders": ["folder-rw"],
+            "write_scope": "full",
         },
     )
     return tmp_path

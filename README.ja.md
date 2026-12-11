@@ -34,28 +34,29 @@ python -m lilla_core.bot
 
 ## 拡張
 
-`lilla.yaml` のトップレベル `extension_modules` にモジュールの import パスを並べると、起動時に
-拡張として読み込みます。ロード順はコアが `requires`（依存する拡張）を見て決めるため、書く順番は
-問いません。未設定ならコア単体の Discord bot として起動します。
+拡張は 1 つにつき `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を 1 つ置くと、起動時に
+読み込みます。ディレクトリが無い拡張は読み込みません（ノート置き場 `notes` やメモリ `memory` も同じです）。
+何も置かなければコア単体の Discord bot として起動します。ロード順はコアが `requires`（依存する拡張）と
+名前の昇順で決めます。
 
 ```yaml
-extension_modules:
-  - google_oauth
-  - google_calendar
-  - diary
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:            # 拡張の設定（省略可）
+  calendars: []
+# module: my_package.my_extension   # 公式拡張パック以外は必須
+# enabled: false                    # 一時的に止める
 ```
 
-以前の環境変数 `LILLA_EXTENSIONS` は廃止しました。残っていると起動時にエラーになるため、
-`LILLA_EXTENSIONS=google_oauth,google_calendar,diary` のような値は上の形で `lilla.yaml` へ移してください。
+`lilla.yaml` の `extension_modules` とトップレベルの `extensions:`、以前の環境変数
+`LILLA_EXTENSIONS` は廃止しました。残っていると、移行先を示すエラーで起動を止めます。
 
 拡張は `lilla_core.core.extension.Extension` をサブクラスし、必要なメソッドだけを
 オーバーライドして、モジュールから `extension = MyExtension()` として公開します。
 
-公式拡張パックとして Google OAuth（`lilla_core.extensions.google_oauth`）・Google Calendar
-（`lilla_core.extensions.google_calendar`）・Google Drive / Sheets（`lilla_core.extensions.google_drive`）・
-ローカルのファイル読み書き（`lilla_core.extensions.files`）を同梱しています。どれも `extension_modules` に並べたときだけ読み込まれます。
-
-Git リポジトリに保存するノート置き場（`notes`）は標準機能で、`extension_modules` に並べなくても常に有効です（LLM ツール・ダッシュボードの「ノート」画面・保存先 `notes`）。
+公式拡張パックとして、Git リポジトリに保存するノート置き場（`notes`）・長期記憶（`memory`。`notes` が必要）・
+Google OAuth（`google-oauth`）・Google Calendar（`google-calendar`）・Google Drive / Sheets（`google-drive`）・
+ローカルのファイル読み書き（`files`）・日記（`diary`）を同梱しています。公式拡張パックは `module` を省略でき、
+それぞれ `extension.yaml` のひな形（パッケージの `config_template/`）を持っています。
 
 ## 任意の判定ヘルパー（Jev）
 

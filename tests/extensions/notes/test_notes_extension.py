@@ -152,12 +152,11 @@ class TestComposition:
 
     @pytest.fixture
     def config_root(self, tmp_path: Path) -> Path:
-        """`extensions.notes` だけを持つ最小構成の `lilla.yaml` を書いたディレクトリ。"""
-        from lilla_core.testing import write_minimal_lilla_yaml
+        """notes の `extension.yaml` だけを持つ最小構成のディレクトリ。"""
+        from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
-        write_minimal_lilla_yaml(
-            tmp_path, extra={"extensions": {"notes": {"max_read_chars": 500}}}
-        )
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(tmp_path, "notes", {"max_read_chars": 500})
         return tmp_path
 
     def test_registered(self, config_root: Path) -> None:

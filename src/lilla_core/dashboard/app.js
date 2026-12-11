@@ -19,7 +19,7 @@ const FALLBACK_PAGES = [
 const DEFAULT_HASH = '#/';
 
 // 設定画面のハッシュ。#/settings が全般、#/settings/extensions が拡張機能の一覧、
-// #/settings/extensions/{name} が拡張機能 1 つ、#/settings/{name} が標準機能 1 つ。
+// #/settings/extensions/{name} が拡張機能 1 つ。
 const SETTINGS_HASH = '#/settings';
 const SETTINGS_EXTENSIONS_HASH = '#/settings/extensions';
 
@@ -31,11 +31,6 @@ function parseSettingsHash(hash) {
   const extPrefix = SETTINGS_EXTENSIONS_HASH + '/';
   if (hash.startsWith(extPrefix)) {
     const name = decodeURIComponent(hash.slice(extPrefix.length));
-    return name && !name.includes('/') ? { section: 'extension', name } : null;
-  }
-  const prefix = SETTINGS_HASH + '/';
-  if (hash.startsWith(prefix)) {
-    const name = decodeURIComponent(hash.slice(prefix.length));
     return name && !name.includes('/') ? { section: 'extension', name } : null;
   }
   return null;
@@ -802,16 +797,7 @@ function dashboardApp() {
 
     // ---- 拡張の上書き ----
 
-    builtinExtensions() {
-      return this.exts.items.filter((item) => item.kind === 'builtin');
-    },
-
-    otherExtensions() {
-      return this.exts.items.filter((item) => item.kind !== 'builtin');
-    },
-
-    // 今のハッシュが指す拡張。一覧に無い・種類がハッシュと合わない（標準機能を
-    // #/settings/extensions/... で開いたなど）ときは null。
+    // 今のハッシュが指す拡張。一覧に無い・ハッシュと合わないときは null。
     settingsItem() {
       if (this.settingsView.section !== 'extension') return null;
       const item = this.exts.items.find((i) => i.name === this.settingsView.name);
@@ -819,19 +805,13 @@ function dashboardApp() {
       return item;
     },
 
-    isBuiltinSelected() {
-      const item = this.settingsItem();
-      return Boolean(item && item.kind === 'builtin');
-    },
-
     kindLabel(kind) {
-      if (kind === 'builtin') return '標準機能';
       if (kind === 'official') return '公式の拡張機能';
       return '拡張機能';
     },
 
-    // 設定画面を開いたとき・サブ画面を移ったときに呼ぶ。左のメニューに標準機能を
-    // 並べるため、一覧はどのサブ画面でも取り直す。
+    // 設定画面を開いたとき・サブ画面を移ったときに呼ぶ。拡張の一覧はどのサブ画面でも
+    // 取り直す（一覧の画面と各拡張の画面の両方が使うため）。
     async loadSettings() {
       const view = this.settingsView;
       if (view.section === 'general') this.fetchGeneralSettings();
