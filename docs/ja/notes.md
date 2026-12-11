@@ -196,6 +196,11 @@ tools:
       - llm_notes_search
 ```
 
+`${CONFIG_ROOT}/extensions/notes/` に雛形（`config_template/`）をコピーすると、4 つのツールを
+まとめたセット `notes` が `tool_sets` に定義されるので、`main` に `$notes` と書くだけでも済みます
+（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。ディレクトリを置かないあいだは
+このセットはありません。
+
 変えるときは `${CONFIG_ROOT}/extensions/notes/tools/` に同じ stem の YAML を置き、変えたいキーだけを
 書きます（説明文を変えるときなど。[ツール契約](tools.md#同梱ツールの上書き上級者向け)）。
 `enabled: false` と書けば、そのツールだけロードしません（たとえば読み取りだけにしたいときは

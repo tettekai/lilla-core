@@ -45,6 +45,10 @@ tools:
       - llm_diary_draft_set
 ```
 
+雛形（`config_template/`）の `extension.yaml` には、この 2 つをまとめたセット `diary` が `tool_sets` に
+定義されているので、`main` に `$diary` と書くだけでも済みます
+（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。
+
 ## 設定
 
 `extension.yaml` の `config:` に書く項目は今はありません（省略します）。設定は

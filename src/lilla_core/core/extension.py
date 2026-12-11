@@ -63,7 +63,7 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -84,7 +84,10 @@ EXTENSIONS_DIR = "extensions"
 EXTENSION_YAML = "extension.yaml"
 
 #: `extension.yaml` のトップレベルに書けるキー。
-EXTENSION_YAML_KEYS = frozenset({"config", "module", "enabled"})
+EXTENSION_YAML_KEYS = frozenset({"config", "module", "enabled", "tool_sets"})
+
+#: `tools.sets` の予約名。拡張の `tool_sets` では定義できない。
+RESERVED_TOOL_SET_NAME = "main"
 
 #: ビルトイン拡張（公式拡張パックのうち、常に読み込み無効化できないもの）の名前。
 #: `${CONFIG_ROOT}/extensions/<名前>/` や `extension.yaml` が無くても既定値で読み込み、
@@ -753,6 +756,9 @@ class Extension:
 _extensions: list[Extension] = []
 _config_models: dict[str, Any] = {}
 _settings_models: dict[str, Any] = {}
+#: 拡張が `extension.yaml` の `tool_sets` で定義したツールセット（拡張名 → セット名 → 要素）。
+#: `set_extensions()` で空に戻し、`load_extensions()` が `set_extension_tool_sets()` で据える。
+_extension_tool_sets: dict[str, dict[str, list[str]]] = {}
 _env_fields: dict[str, str] = {}
 _tool_context_providers: dict[str, ContextValueProvider] = {}
 _result_deliveries: dict[str, DeliveryFn] = {}
@@ -1675,6 +1681,9 @@ def set_extensions(extensions: list[Extension]) -> None:
     _file_storages.update(file_storages)
     _notes_directories.clear()
     _notes_directories.update(notes_directories)
+    # ツールセットは `extension.yaml` 由来で、登録した拡張の組に結び付く。登録し直したら
+    # 前の組のセットを残さない（`load_extensions()` が改めて据える）。
+    _extension_tool_sets.clear()
 
     _clear_message_catalog_cache()
 
@@ -1740,6 +1749,8 @@ class ExtensionYaml:
         module: `module` に書いた import パス（省略なら `None`）。
         enabled: `enabled`（省略なら `True`）。
         config: `config` に書いた値（省略・`null` なら `None`）。
+        tool_sets: `tool_sets` に書いた値（省略・`null` なら `None`。検証は
+            `parse_extension_tool_sets()` が行う）。
         keys: `extension.yaml` に書かれていたトップレベルのキー（ファイルが無ければ空）。
     """
 
@@ -1749,6 +1760,7 @@ class ExtensionYaml:
     enabled: bool
     config: Any
     keys: frozenset[str] = frozenset()
+    tool_sets: Any = None
 
     @property
     def module_path(self) -> str:
@@ -1816,6 +1828,7 @@ def read_extension_yaml(directory: Path) -> ExtensionYaml:
         enabled=enabled,
         config=data.get("config"),
         keys=frozenset(str(key) for key in data),
+        tool_sets=data.get("tool_sets"),
     )
 
 
@@ -2026,6 +2039,129 @@ def read_extension_config_values(
     return _extension_config_values(extensions, entries)
 
 
+def parse_extension_tool_sets(entry: ExtensionYaml) -> dict[str, list[str]]:
+    """`extension.yaml` の `tool_sets` を検証し、セット名 → 要素の並びにして返す。
+
+    形式は `lilla.yaml` の `tools.sets` と同じ（セット名 → ツール YAML の stem か
+    `$セット名` の並び。値が空（`null`）なら空の並び）。セット名の規則も同じで、
+    予約名の `main` は定義できない。参照の展開・循環・未ロードのツール名の検査は
+    `loaders/llm_tool_loader.py` の `validate_tool_sets()` が行う。
+
+    Args:
+        entry: 読み込んだ `extension.yaml`。
+
+    Returns:
+        セット名 → 要素の並び（`tool_sets` を書いていなければ空）。
+
+    Raises:
+        ValueError: `tool_sets` が辞書でない・セット名が規則に合わない・`main` を
+            定義している・要素の並びがリストでない・要素が空でない文字列でない場合。
+    """
+    from lilla_core.core.config import TOOL_SET_NAME_PATTERN
+
+    raw = entry.tool_sets
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"{entry.path}: 'tool_sets' must be a mapping of set name to tool list, "
+            f"got {type(raw).__name__}"
+        )
+    sets: dict[str, list[str]] = {}
+    for name, items in raw.items():
+        if not isinstance(name, str) or not TOOL_SET_NAME_PATTERN.fullmatch(name):
+            raise ValueError(
+                f"{entry.path}: invalid tool set name {name!r}: "
+                "use only ASCII letters, digits, '-' and '_'"
+            )
+        if name == RESERVED_TOOL_SET_NAME:
+            raise ValueError(
+                f"{entry.path}: tool set {name!r} is reserved; define it in tools.sets "
+                "in lilla.yaml (reference this extension's sets there with '$')"
+            )
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise ValueError(
+                f"{entry.path}: tool set {name!r} must be a list, got {type(items).__name__}"
+            )
+        for item in items:
+            if not isinstance(item, str) or not item:
+                raise ValueError(
+                    f"{entry.path}: tool set {name!r} entries must be non-empty strings, "
+                    f"got {item!r}"
+                )
+        sets[name] = list(items)
+    return sets
+
+
+def set_extension_tool_sets(
+    tool_sets: dict[str, dict[str, list[str]]],
+    user_set_names: Iterable[str],
+) -> None:
+    """拡張が定義したツールセットを、名前の衝突を検査してから登録する。
+
+    `set_extensions()` のあとに呼ぶ（登録し直すと空に戻るため）。
+
+    Args:
+        tool_sets: 拡張名 → `parse_extension_tool_sets()` の結果。登録済みの拡張の名前だけを
+            渡す（止めてある拡張のセットは渡さない＝存在しないものとして扱う）。
+        user_set_names: `lilla.yaml` の `tools.sets` のセット名。
+
+    Raises:
+        ValueError: 登録していない拡張のセットを渡した場合、またはセット名が
+            `tools.sets` や他の拡張のセットと衝突している場合。
+    """
+    registered = {ext.name for ext in _extensions}
+    user_names = set(user_set_names)
+    owners: dict[str, str] = {}
+    for ext_name, sets in tool_sets.items():
+        if ext_name not in registered:
+            raise ValueError(f"Tool sets given for an extension that is not loaded: {ext_name!r}")
+        for set_name in sets:
+            if set_name in user_names:
+                raise ValueError(
+                    f"Tool set {set_name!r} of extension {ext_name!r} conflicts with "
+                    "tools.sets in lilla.yaml; rename one of them"
+                )
+            if set_name in owners:
+                raise ValueError(
+                    f"Tool set {set_name!r} is defined by both extension "
+                    f"{owners[set_name]!r} and {ext_name!r}; rename one of them"
+                )
+            owners[set_name] = ext_name
+    _extension_tool_sets.clear()
+    _extension_tool_sets.update(
+        {name: {k: list(v) for k, v in sets.items()} for name, sets in tool_sets.items()}
+    )
+
+
+def get_extension_tool_sets() -> dict[str, dict[str, list[str]]]:
+    """拡張が定義したツールセットを「拡張名 → セット名 → 要素」で返す（コピー）。"""
+    return {name: {k: list(v) for k, v in sets.items()} for name, sets in _extension_tool_sets.items()}
+
+
+def read_extension_tool_sets(
+    config_root: Path, extensions: list[Extension]
+) -> dict[str, dict[str, list[str]]]:
+    """登録した拡張の `extension.yaml` の `tool_sets` を読み、拡張名ごとに返す。
+
+    `lilla_core.testing.use_extensions()` のように、拡張を自分で渡して登録する場合に使う。
+    ディレクトリの無い拡張はセットを持たない。
+
+    Raises:
+        ValueError: `extension.yaml` や `tool_sets` の内容が不正な場合。
+    """
+    result: dict[str, dict[str, list[str]]] = {}
+    for ext in extensions:
+        directory = extensions_dir(config_root) / ext.name
+        if directory.is_dir():
+            sets = parse_extension_tool_sets(read_extension_yaml(directory))
+            if sets:
+                result[ext.name] = sets
+    return result
+
+
 def _dotenv_file_values() -> dict[str, str | None]:
     """カレントディレクトリの `.env` を読んで返す（無ければ空）。
 
@@ -2116,6 +2252,8 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
     登録のあと、拡張が申告した YAML セクションと秘匿フィールドを
     `compose_config()` で `AppConfig` へ合成し（YAML セクションの値は各拡張の
     `extension.yaml` の `config:`）、`set_config()` でプロセスの設定に据える。
+    続けて `extension.yaml` の `tool_sets` を `set_extension_tool_sets()` で登録する
+    （`lilla.yaml` の `tools.sets` から `$セット名` で参照できる。`main` へは足さない）。
 
     コアの他の初期化（`get_config()` / コマンド・ツールのロード）より前に
     呼ぶこと。ここで組んだ設定インスタンスを以降の `get_config()` が返すため。
@@ -2138,7 +2276,8 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
             無い・不正な場合（ビルトイン拡張の `module` / `enabled: false` を含む）、ディレクトリ名と `name` が違う場合、名前または貢献キーが
             衝突している場合、`requires` の依存先が無い・止めてある・循環している場合、
             `required_*()` が誰も提供しない名前を要求した場合、
-            または `default_prompt()` の形が不正な場合。
+            `default_prompt()` の形が不正な場合、または `tool_sets` が不正・
+            セット名が衝突している場合。
         pydantic.ValidationError: 合成後のモデルで設定の検証に失敗した場合。
     """
     file_values = _dotenv_file_values()
@@ -2160,7 +2299,12 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
     values = _extension_config_values(
         get_extensions(), {entry.name: entry for entry in enabled}
     )
-    set_config(compose_config(get_config_models(), get_env_fields(), values))
+    config = compose_config(get_config_models(), get_env_fields(), values)
+    set_config(config)
+    tool_sets = {entry.name: parse_extension_tool_sets(entry) for entry in enabled}
+    set_extension_tool_sets(
+        {name: sets for name, sets in tool_sets.items() if sets}, config.tools.sets
+    )
     if extensions:
         logger.info("Extensions loaded: %s", ", ".join(ext.name for ext in extensions))
     if disabled:

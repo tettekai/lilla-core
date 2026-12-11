@@ -41,8 +41,8 @@ def use_extensions(
     `get_config()` ではなくモジュール変数を直接読む。
 
     各拡張の設定は本番と同じく `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` の
-    `config` から読む（`write_extension_yaml()` で書ける）。ディレクトリの無い拡張は
-    既定値のまま。本番と違い、ディレクトリの有無で拡張を読み込むかどうかは変えない
+    `config` から読む（`write_extension_yaml()` で書ける）。`tool_sets` も同じファイルから
+    読んで登録する。ディレクトリの無い拡張は既定値のまま（セットも無い）。本番と違い、ディレクトリの有無で拡張を読み込むかどうかは変えない
     （渡した拡張をそのまま登録する）。
 
     Args:
@@ -66,6 +66,7 @@ def use_extensions(
     from lilla_core.core import extension as extension_module
 
     saved_extensions = extension_module.get_extensions()
+    saved_tool_sets = extension_module.get_extension_tool_sets()
     saved_config = config_module._config_instance
     saved_var_names = dict(config_module._extra_env_var_names)
     saved_config_root = os.environ.get("CONFIG_ROOT")
@@ -86,12 +87,20 @@ def use_extensions(
             values,
         )
         config_module.set_config(composed)
+        tool_sets = (
+            extension_module.read_extension_tool_sets(Path(root), list(extensions))
+            if root is not None
+            else {}
+        )
+        extension_module.set_extension_tool_sets(tool_sets, composed.tools.sets)
         yield composed
     finally:
         if saved_extensions:
             extension_module.set_extensions(saved_extensions)
         else:
             extension_module.reset_extensions()
+        extension_module._extension_tool_sets.clear()
+        extension_module._extension_tool_sets.update(saved_tool_sets)
         if saved_config is None:
             config_module._config_instance = None
         else:
@@ -185,6 +194,7 @@ def write_extension_yaml(
     *,
     module: str | None = None,
     enabled: bool | None = None,
+    tool_sets: dict[str, list[str]] | None = None,
 ) -> Path:
     """テスト用の `${CONFIG_ROOT}/extensions/<name>/extension.yaml` を書き出してそのパスを返す。
 
@@ -194,6 +204,7 @@ def write_extension_yaml(
         config: `config` に書く値（`None` なら書かない）。
         module: `module` に書く import パス（`None` なら書かない。公式拡張は省略できる）。
         enabled: `enabled` に書く値（`None` なら書かない＝有効）。
+        tool_sets: `tool_sets` に書く値（`None` なら書かない）。
 
     Returns:
         書き出した `extension.yaml` のパス。
@@ -205,6 +216,8 @@ def write_extension_yaml(
         content["enabled"] = enabled
     if config is not None:
         content["config"] = config
+    if tool_sets is not None:
+        content["tool_sets"] = tool_sets
 
     directory = Path(config_root) / "extensions" / name
     directory.mkdir(parents=True, exist_ok=True)

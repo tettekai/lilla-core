@@ -878,6 +878,77 @@ class TestValidateToolSets:
             llm_tool_loader.validate_tool_sets(_tools(tool_a="all"))
 
 
+class TestExtensionToolSets:
+    """拡張が `extension.yaml` の `tool_sets` で定義したセットの展開と検証。"""
+
+    @pytest.fixture
+    def ext_sets(self, llm_tool_loader, monkeypatch):
+        """`get_extension_tool_sets()` の戻り値を差し替える関数を返す。"""
+
+        def _set(value: dict[str, dict[str, list[str]]]) -> None:
+            monkeypatch.setattr(llm_tool_loader, "get_extension_tool_sets", lambda: value)
+
+        return _set
+
+    def test_extension_set_expands_in_place(self, llm_tool_loader, mock_cfg, ext_sets) -> None:
+        """`$セット名` で拡張のセットをその位置で展開する。"""
+        mock_cfg.tools.sets = {"main": ["tool_a", "$cal", "tool_c"]}
+        ext_sets({"google-calendar": {"cal": ["tool_b"]}})
+        llm_tools = _tools(tool_a="all", tool_b="all", tool_c="all")
+
+        assert llm_tool_loader.resolve_available_tools(["$main"], llm_tools) == [
+            "tool_a", "tool_b", "tool_c",
+        ]
+
+    def test_extension_set_can_reference_other_sets(
+        self, llm_tool_loader, mock_cfg, ext_sets
+    ) -> None:
+        """拡張のセットの中から `tools.sets` や他の拡張のセットを `$` で参照できる。"""
+        mock_cfg.tools.sets = {"main": ["$a-set"], "user": ["tool_u"]}
+        ext_sets({"a": {"a-set": ["$user", "$b-set"]}, "b": {"b-set": ["tool_b"]}})
+        llm_tools = _tools(tool_u="all", tool_b="all")
+
+        assert llm_tool_loader.resolve_available_tools(["$main"], llm_tools) == [
+            "tool_u", "tool_b",
+        ]
+
+    def test_extension_set_is_not_added_to_main(
+        self, llm_tool_loader, mock_cfg, ext_sets
+    ) -> None:
+        """参照していなければ、拡張のセットは `main` に入らない。"""
+        mock_cfg.tools.sets = {"main": ["tool_a"]}
+        ext_sets({"a": {"a-set": ["tool_b"]}})
+
+        assert llm_tool_loader.resolve_available_tools(
+            ["$main"], _tools(tool_a="all", tool_b="all")
+        ) == ["tool_a"]
+
+    @pytest.mark.parametrize(
+        ("sets", "match"),
+        [
+            ({"a-set": ["tool_gone"]}, "unknown tools: \\['tool_gone'\\]"),
+            ({"a-set": ["$missing"]}, "Unknown tool set: \\$missing"),
+            ({"a-set": ["$b-set"], "b-set": ["$a-set"]}, "cycle"),
+        ],
+    )
+    def test_broken_extension_set_fails_with_extension_name(
+        self, llm_tool_loader, mock_cfg, ext_sets, sets, match
+    ) -> None:
+        """参照されていない拡張のセットも検証し、エラーに拡張名を添える。"""
+        mock_cfg.tools.sets = {"main": []}
+        ext_sets({"ext-a": sets})
+
+        with pytest.raises(ValueError, match=f"of extension 'ext-a': .*{match}"):
+            llm_tool_loader.validate_tool_sets(_tools(tool_a="all"))
+
+    def test_valid_extension_sets_pass(self, llm_tool_loader, mock_cfg, ext_sets) -> None:
+        """拡張のセットがすべて展開できれば何も起きない。"""
+        mock_cfg.tools.sets = {"main": ["$a-set"]}
+        ext_sets({"a": {"a-set": ["tool_a"]}})
+
+        llm_tool_loader.validate_tool_sets(_tools(tool_a="all"))
+
+
 # ---------------------------------------------------------------------------
 # TestExecuteToolCall
 # ---------------------------------------------------------------------------

@@ -75,6 +75,11 @@ config:
 （拡張は YAML を同梱しません）。使うものだけ置けば十分です（読み取りだけにしたいなら
 `llm_file_write.yaml` を置かなければ、書き込みのツールは LLM に見えません）。
 
+通常会話で使うには、`lilla.yaml` の `tools.sets.main` に stem を並べるか、雛形
+（`config_template/`）の `extension.yaml` に定義されているセット `files` を `$files` で参照します
+（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。置かないツールの YAML があれば、
+セットからもその stem を外してください（ロードされていないツールを含むセットは起動時に失敗します）。
+
 ```yaml
 # ${CONFIG_ROOT}/tools/llm_file_list.yaml
 type: llm_file_list

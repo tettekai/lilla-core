@@ -11,3 +11,13 @@ config:
   writable_dirs: []
   # 一度に返す本文の上限（文字数）
   max_read_chars: 100000
+
+# この拡張のツールセット。通常会話で使うには lilla.yaml の tools.sets.main に
+# `$files` と書く（main へは自動では足されない）。各ツールの YAML は
+# ${CONFIG_ROOT}/tools に置く。置かないツール（書き込みなど）はここからも外す。
+tool_sets:
+  files:
+    - llm_file_list
+    - llm_file_read
+    - llm_file_write
+    - llm_file_search

@@ -1,3 +1,10 @@
 # diary 拡張の設定（${CONFIG_ROOT}/extensions/diary/extension.yaml）。
-# このファイルに書く項目は無い（設定はダッシュボードで編集する）。空のままでよい。
+# config に書く項目は無い（設定はダッシュボードで編集する）。
 # 清書の保存先の notes はビルトイン拡張で常に読み込まれるため、別に置くものは無い。
+
+# この拡張のツールセット。通常会話で使うには lilla.yaml の tools.sets.main に
+# `$diary` と書く（main へは自動では足されない）。
+tool_sets:
+  diary:
+    - llm_diary_draft_get
+    - llm_diary_draft_set
