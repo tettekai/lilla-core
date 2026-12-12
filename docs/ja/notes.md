@@ -196,6 +196,10 @@ tools:
       - llm_notes_search
 ```
 
+`config.example/lilla.yaml` のように 4 つのツールを `tools.sets` のセット `notes` にまとめておけば、
+`main` には `$notes` と書くだけで済みます。notes はビルトイン拡張でディレクトリを置かなくてよいため、
+セットは `extension.yaml` の `tool_sets` ではなく `lilla.yaml` に書きます。
+
 変えるときは `${CONFIG_ROOT}/extensions/notes/tools/` に同じ stem の YAML を置き、変えたいキーだけを
 書きます（説明文を変えるときなど。[ツール契約](tools.md#同梱ツールの上書き上級者向け)）。
 `enabled: false` と書けば、そのツールだけロードしません（たとえば読み取りだけにしたいときは

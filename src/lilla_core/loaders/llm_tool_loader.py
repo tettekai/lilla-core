@@ -16,7 +16,7 @@ from typing import Any
 
 
 from lilla_core.core.config import get_config
-from lilla_core.core.extension import get_tool_context_providers
+from lilla_core.core.extension import get_extension_tool_sets, get_tool_context_providers
 from lilla_core.core.llm_call_origin import llm_call_origin
 from lilla_core.loaders.tool_paths import (
     find_tool_file,
@@ -356,8 +356,8 @@ def resolve_available_tools(
     """ツール許可リストを展開し、`build_tools_param` の `allowed_names` に渡せる形にする。
 
     各要素は YAML stem か、`$` + セット名のトークンのどちらか。YAML stem はそのまま残し、
-    トークンはその位置で `tools.sets` の同名セットの中身へ展開する（セットの中の `$` 参照も
-    再帰的に展開する）。展開は出現順で、
+    トークンはその位置で `tools.sets` か、拡張が `extension.yaml` の `tool_sets` で定義した
+    同名セットの中身へ展開する（セットの中の `$` 参照も再帰的に展開する）。展開は出現順で、
     最初の出現を残して重複を除く（LLM に渡す並びは `build_tools_param` が決めるロード順）。
 
     `supported_client_type` による絞り込みはここでは行わない（`build_tools_param` の役目）。
@@ -380,7 +380,7 @@ def resolve_available_tools(
         リストでない・文字列でない要素がある・未知のセットを参照している・
         セットの参照が循環している・展開後にロード済みでない stem が残っている場合
     """
-    sets = get_config().tools.sets
+    sets = _all_tool_sets()
     resolved = list(dict.fromkeys(_expand_entries(entries, sets, ())))
     unknown = [name for name in resolved if name not in llm_tools]
     if unknown:
@@ -389,10 +389,11 @@ def resolve_available_tools(
 
 
 def validate_tool_sets(llm_tools: dict[str, dict]) -> None:
-    """`tools.sets` のすべてのセットを展開して検証する（起動時に呼ぶ）。
+    """`tools.sets` と拡張のツールセットのすべてを展開して検証する（起動時に呼ぶ）。
 
     どこからも参照されていないセットも展開し、未知のセット名の参照・循環・
-    ロード済みでないツール名をここで起動時に検出する。
+    ロード済みでないツール名をここで起動時に検出する。拡張のセットのエラーには、
+    定義した拡張の名前を添える。
 
     Parameters
     ----------
@@ -409,6 +410,25 @@ def validate_tool_sets(llm_tools: dict[str, dict]) -> None:
             resolve_available_tools([_TOOLSET_TOKEN_PREFIX + name], llm_tools)
         except ValueError as e:
             raise ValueError(f"Invalid tool set {name!r}: {e}") from e
+    for ext_name, sets in get_extension_tool_sets().items():
+        for name in sets:
+            try:
+                resolve_available_tools([_TOOLSET_TOKEN_PREFIX + name], llm_tools)
+            except ValueError as e:
+                raise ValueError(
+                    f"Invalid tool set {name!r} of extension {ext_name!r}: {e}"
+                ) from e
+
+
+def _all_tool_sets() -> dict[str, list[str]]:
+    """`tools.sets` と拡張のツールセットを 1 つの「セット名 → 要素」にまとめて返す。
+
+    名前の衝突は `set_extension_tool_sets()` が登録時に弾いているため、ここでは重ねるだけ。
+    """
+    sets = dict(get_config().tools.sets)
+    for ext_sets in get_extension_tool_sets().values():
+        sets.update(ext_sets)
+    return sets
 
 
 def _expand_entries(
@@ -423,7 +443,7 @@ def _expand_entries(
     entries : list[str]
         YAML stem と `$` トークンの並び
     sets : dict[str, list[str]]
-        `tools.sets`
+        `tools.sets` と拡張のツールセットをまとめたもの
     stack : tuple[str, ...]
         展開中のセット名（外側から順）。同じ展開の途中で同じセットに戻ったら循環とみなす
 

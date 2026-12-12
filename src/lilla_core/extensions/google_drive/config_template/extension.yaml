@@ -9,3 +9,13 @@ config:
   write_scope: file
   # 本文・セルの値を LLM へ返すときの上限（文字数）
   max_read_chars: 100000
+
+# この拡張のツールセット。通常会話で使うには lilla.yaml の tools.sets.main に
+# `$google-drive` と書く（main へは自動では足されない）。各ツールの YAML は
+# ${CONFIG_ROOT}/tools に置く。置かないツール（書き込みなど）はここからも外す。
+tool_sets:
+  google-drive:
+    - llm_google_drive_search_text
+    - llm_google_drive_get_text
+    - llm_google_drive_write_text
+    - llm_google_sheets_get_range

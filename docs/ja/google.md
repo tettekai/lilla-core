@@ -128,7 +128,9 @@ type: llm_google_calendar_create
 ```
 
 通常会話で使うには、`lilla.yaml` の `tools.sets.main` にもこれらの stem を足します
-（[ツールセット](tools.md#ツールセットtoolssets)）。
+（[ツールセット](tools.md#ツールセットtoolssets)）。雛形（`config_template/`）の `extension.yaml` には
+2 つをまとめたセット `google-calendar` が `tool_sets` に定義されているので、`main` に
+`$google-calendar` と書くだけでも済みます（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。
 
 | ツール | 関数名 | 内容 |
 |--------|--------|------|
@@ -180,6 +182,11 @@ type: llm_google_drive_write_text
 # ${CONFIG_ROOT}/tools/llm_google_sheets_get_range.yaml
 type: llm_google_sheets_get_range
 ```
+
+通常会話で使うには、`tools.sets.main` に stem を並べるか、雛形（`config_template/`）の
+`extension.yaml` に定義されているセット `google-drive` を `$google-drive` で参照します
+（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。置かないツールがあれば、
+セットからもその stem を外してください（ロードされていないツールを含むセットは起動時に失敗します）。
 
 | ツール | 内容 |
 |--------|------|

@@ -5,3 +5,11 @@ config:
   calendars:
     - id: REPLACE_ME@group.calendar.google.com
       friendly_name: main
+
+# この拡張のツールセット。通常会話で使うには lilla.yaml の tools.sets.main に
+# `$google-calendar` と書く（main へは自動では足されない）。各ツールの YAML は
+# ${CONFIG_ROOT}/tools に置く。置かないツールはここからも外す。
+tool_sets:
+  google-calendar:
+    - llm_google_calendar_get
+    - llm_google_calendar_create

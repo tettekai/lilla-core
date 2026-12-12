@@ -42,13 +42,14 @@ ${CONFIG_ROOT}/
       tools/              # 同梱ツールの上書き（任意。ツール契約を参照）
 ```
 
-`extension.yaml` のトップレベルに書けるキーは次の 3 つだけです。
+`extension.yaml` のトップレベルに書けるキーは次の 4 つだけです。
 
 | キー | 内容 |
 |------|------|
 | `module` | 読み込むモジュールの import パス（`my_package.my_extension` など）。公式拡張パックの拡張は省略でき、省略すると `lilla_core.extensions.<名前のハイフンをアンダースコアにしたもの>` を読みます |
 | `enabled` | `false` にすると読み込みません（既定 `true`）。中身（`module`・`config`・`tools/`）も見ません |
 | `config` | この拡張の設定（`config_model()` のモデルの項目。[設定の合成](extension-config.md)） |
+| `tool_sets` | この拡張のツールセット。形式は `lilla.yaml` の `tools.sets` と同じで、`lilla.yaml` から `$セット名` で参照します（[下記](#拡張のツールセットtool_sets)） |
 
 ```yaml
 # ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
@@ -82,6 +83,54 @@ cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/fi
 
 自作の拡張でも、`config_template_dir()` で雛形のディレクトリを返しておくと、導入する人が
 同じ手順でコピーできます（コアは読み込みには使いません）。
+
+### 拡張のツールセット（`tool_sets`）
+
+`extension.yaml` の `tool_sets` に、その拡張のツールをまとめたツールセットを書けます。
+形式は `lilla.yaml` の [`tools.sets`](tools.md#ツールセットtoolssets) と同じ（セット名 →
+ツール YAML の stem か `$セット名` の並び）です。
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:
+  calendars:
+    - id: primary
+      friendly_name: 個人のカレンダー
+tool_sets:
+  google-calendar:
+    - llm_google_calendar_get
+    - llm_google_calendar_create
+```
+
+使う側は、`lilla.yaml` の `tools.sets`（`main` を含む）に `$セット名` と 1 行書きます。
+拡張のセットが `main` へ自動で足されることはありません。LLM に何を見せるかは、これまでどおり
+`lilla.yaml` で決めます。細かく選びたいときは、ツールの stem を 1 つずつ書いてもかまいません。
+
+```yaml
+# lilla.yaml
+tools:
+  sets:
+    main:
+      - llm_current_datetime
+      - $google-calendar
+```
+
+- セット名の規則は `tools.sets` と同じ（半角英数字と `-` `_`）です。予約名の `main` は
+  拡張では定義できません
+- 拡張のセットの中から、`tools.sets` のセットや他の拡張のセットを `$` で参照できます
+- `tools.sets` や他の拡張のセットと名前が重なると、起動時に失敗します
+- ロード済みでないツール名・未知のセットの参照・循環は、`tools.sets` と同じく起動時に
+  検出します（どこからも参照されていないセットも検証します）
+- `enabled: false` の拡張のセットは存在しないものとして扱います。参照していれば、未知の
+  セットとして起動時に失敗します
+- ツールを持つ公式拡張パックの拡張は、雛形に拡張名と同じ名前のセット（`$files`・
+  `$google-calendar` など）を書いています。ツールの YAML を置かないツールは、セットからも
+  外してください
+- ビルトイン拡張（`notes` / `memory`）の雛形にはセットを書いていません。ビルトインの
+  ディレクトリは置かないのが標準なので、セットは `lilla.yaml` の `tools.sets` に書きます
+  （`config.example/lilla.yaml` に `notes` / `memory` のセットの例があります）。`tools.sets` に
+  `notes` を書いたまま `extensions/notes/extension.yaml` の `tool_sets` にも `notes` を書くと、
+  名前が重なって起動時に失敗します
 
 ## メソッド一覧
 

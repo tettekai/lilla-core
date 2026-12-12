@@ -2289,3 +2289,228 @@ class TestNotesDirectoryContributions:
             ])
         assert list(seen[-1]) == ["other"]
         assert list(ext_module.get_notes_directories()) == ["diary"]
+
+
+# ---------------------------------------------------------------------------
+# TestExtensionToolSets
+# ---------------------------------------------------------------------------
+
+
+#: ツールを持つ公式拡張と、テンプレートのセットに並ぶツール（YAML の stem）。
+_TEMPLATE_TOOL_SETS = {
+    "diary": ["llm_diary_draft_get", "llm_diary_draft_set"],
+    "files": ["llm_file_list", "llm_file_read", "llm_file_write", "llm_file_search"],
+    "google-calendar": ["llm_google_calendar_get", "llm_google_calendar_create"],
+    "google-drive": [
+        "llm_google_drive_search_text",
+        "llm_google_drive_get_text",
+        "llm_google_drive_write_text",
+        "llm_google_sheets_get_range",
+    ],
+}
+
+
+def _tool_loader():
+    """`llm_tool_loader` を返す。
+
+    他のテストが `sys.modules` から設定モジュールを入れ替えることがあるため、呼び出し側で
+    `get_config` を `load_extensions()` が `set_config()` した相手へ向け直してから使う。
+    """
+    import lilla_core.loaders.llm_tool_loader as loader
+
+    return loader
+
+
+def _llm_tools(*names: str) -> dict[str, dict]:
+    """名前だけを持つロード済み LLM ツールの dict を作る。"""
+    return {name: {"schema": {}, "config": {}} for name in names}
+
+
+class TestExtensionToolSets:
+    """`extension.yaml` の `tool_sets` を読み、`tools.sets` から `$` で参照できること。"""
+
+    def test_tool_sets_key_is_allowed_and_registered(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`tool_sets` は未知キーにならず、拡張名ごとに登録される。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module("pack_a", extension=make_extension("a"))
+        write_extension_yaml(
+            config_root, "a", module="pack_a", tool_sets={"cal": ["tool_x", "$other"], "empty": None}
+        )
+
+        ext_module.load_extensions()
+
+        assert ext_module.get_extension_tool_sets() == {
+            "a": {"cal": ["tool_x", "$other"], "empty": []}
+        }
+
+    def test_main_is_not_changed(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """拡張のセットは `main` へ自動では足されない。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module("pack_a", extension=make_extension("a"))
+        write_extension_yaml(config_root, "a", module="pack_a", tool_sets={"cal": ["tool_x"]})
+
+        ext_module.load_extensions()
+
+        assert config_module().get_config().tools.sets == {"main": []}
+
+    @pytest.mark.parametrize(
+        ("tool_sets", "match"),
+        [
+            ("cal", "'tool_sets' must be a mapping"),
+            ({"bad name": ["tool_x"]}, "invalid tool set name 'bad name'"),
+            ({"$cal": ["tool_x"]}, "invalid tool set name"),
+            ({"main": ["tool_x"]}, "tool set 'main' is reserved"),
+            ({"cal": "tool_x"}, "tool set 'cal' must be a list"),
+            ({"cal": [1]}, "entries must be non-empty strings"),
+            ({"cal": [""]}, "entries must be non-empty strings"),
+        ],
+    )
+    def test_invalid_tool_sets_fail(
+        self, config_root: Path, register_module, make_extension, tool_sets, match
+    ) -> None:
+        """セット名は `tools.sets` と同じ規則で検査し、`main` は定義できない。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module("pack_a", extension=make_extension("a"))
+        write_extension_yaml(config_root, "a", module="pack_a", tool_sets=tool_sets)
+
+        with pytest.raises(ValueError, match=match):
+            ext_module.load_extensions()
+
+    def test_collision_with_user_tool_sets_fails(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """`lilla.yaml` の `tools.sets` と同じ名前は起動時に落とす。"""
+        from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
+
+        write_minimal_lilla_yaml(config_root, extra={"tools": {"sets": {"cal": ["tool_y"]}}})
+        register_module("pack_a", extension=make_extension("a"))
+        write_extension_yaml(config_root, "a", module="pack_a", tool_sets={"cal": ["tool_x"]})
+
+        with pytest.raises(ValueError, match="'cal' of extension 'a' conflicts with tools.sets"):
+            ext_module.load_extensions()
+
+    def test_collision_between_extensions_fails(
+        self, config_root: Path, register_module, make_extension
+    ) -> None:
+        """他の拡張のセットと同じ名前は起動時に落とす。"""
+        from lilla_core.testing import write_extension_yaml
+
+        register_module("pack_a", extension=make_extension("a"))
+        register_module("pack_b", extension=make_extension("b"))
+        write_extension_yaml(config_root, "a", module="pack_a", tool_sets={"cal": ["tool_x"]})
+        write_extension_yaml(config_root, "b", module="pack_b", tool_sets={"cal": ["tool_y"]})
+
+        with pytest.raises(ValueError, match="'cal' is defined by both extension 'a' and 'b'"):
+            ext_module.load_extensions()
+
+    def test_disabled_extension_set_is_unknown(
+        self, config_root: Path, register_module, make_extension, monkeypatch
+    ) -> None:
+        """`enabled: false` の拡張のセットは登録されず、参照すれば未知のセットとして落ちる。"""
+        from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
+
+        write_minimal_lilla_yaml(config_root, extra={"tools": {"sets": {"main": ["$cal"]}}})
+        write_extension_yaml(
+            config_root, "off", module="no_such_module", enabled=False,
+            tool_sets={"cal": ["tool_x"]},
+        )
+
+        ext_module.load_extensions()
+
+        assert ext_module.get_extension_tool_sets() == {}
+        loader = _tool_loader()
+        monkeypatch.setattr(loader, "get_config", config_module().get_config)
+        with pytest.raises(ValueError, match=r"Invalid tool set 'main': Unknown tool set: \$cal"):
+            loader.validate_tool_sets(_llm_tools("tool_x"))
+
+    def test_extension_set_expands_from_main(
+        self, config_root: Path, register_module, make_extension, monkeypatch
+    ) -> None:
+        """`main` から `$セット名` で拡張のセットを参照でき、その位置で展開される。"""
+        from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
+
+        write_minimal_lilla_yaml(
+            config_root,
+            extra={"tools": {"sets": {"main": ["tool_a", "$cal"], "shared": ["tool_s"]}}},
+        )
+        register_module("pack_a", extension=make_extension("a"))
+        register_module("pack_b", extension=make_extension("b"))
+        write_extension_yaml(
+            config_root, "a", module="pack_a", tool_sets={"cal": ["tool_x", "$shared", "$b-set"]}
+        )
+        write_extension_yaml(config_root, "b", module="pack_b", tool_sets={"b-set": ["tool_b"]})
+
+        ext_module.load_extensions()
+
+        loader = _tool_loader()
+        monkeypatch.setattr(loader, "get_config", config_module().get_config)
+        llm_tools = _llm_tools("tool_a", "tool_x", "tool_s", "tool_b")
+        loader.validate_tool_sets(llm_tools)
+        assert loader.resolve_available_tools(["$main"], llm_tools) == [
+            "tool_a", "tool_x", "tool_s", "tool_b",
+        ]
+
+    def test_builtin_without_directory_has_no_sets(self, config_root: Path) -> None:
+        """ディレクトリを置かないビルトイン拡張はセットを持たない（置いたときだけ読む）。"""
+        ext_module.load_extensions()
+
+        assert ext_module.get_extension_tool_sets() == {}
+
+    def test_use_extensions_registers_and_restores_tool_sets(
+        self, config_root: Path, make_extension
+    ) -> None:
+        """`use_extensions()` も `tool_sets` を読んで登録し、抜けたら元へ戻す。"""
+        from lilla_core.testing import write_extension_yaml
+
+        write_extension_yaml(config_root, "a", tool_sets={"cal": ["tool_x"]})
+        before = ext_module.get_extension_tool_sets()
+
+        with use_extensions_cm(make_extension("a"), config_root=config_root):
+            assert ext_module.get_extension_tool_sets() == {"a": {"cal": ["tool_x"]}}
+
+        assert ext_module.get_extension_tool_sets() == before
+
+    def test_set_extensions_clears_tool_sets(self, make_extension) -> None:
+        """登録し直すと前の組のセットは残らない。"""
+        ext_module.set_extensions([make_extension("a")])
+        ext_module.set_extension_tool_sets({"a": {"cal": ["tool_x"]}}, ["main"])
+
+        ext_module.set_extensions([make_extension("a")])
+
+        assert ext_module.get_extension_tool_sets() == {}
+
+    @pytest.mark.parametrize("name", _BUILTINS)
+    def test_config_example_defines_builtin_set(self, name: str) -> None:
+        """ビルトインのセットは雛形ではなく config.example の tools.sets にあり、同梱の LLM ツールと揃う。"""
+        import yaml
+
+        example = Path(__file__).resolve().parents[1] / "config.example" / "lilla.yaml"
+        sets = yaml.safe_load(example.read_text(encoding="utf-8"))["tools"]["sets"]
+        tool_configs = (
+            Path(importlib.import_module(f"lilla_core.extensions.{name}").__file__).parent
+            / "tool_configs"
+        )
+        stems = sorted(p.stem for p in tool_configs.glob("llm_*.yaml"))
+
+        assert sorted(sets[name]) == stems
+
+    @pytest.mark.parametrize("name", _OFFICIAL_EXTENSIONS)
+    def test_official_template_defines_set_named_after_extension(self, name: str) -> None:
+        """ツールを持つ公式拡張のテンプレートは、拡張名と同じ名前のセットを定義する。"""
+        module = importlib.import_module(f"lilla_core.extensions.{name.replace('-', '_')}")
+        template = module.extension.config_template_dir()
+        entry = ext_module.read_extension_yaml(template)
+
+        sets = ext_module.parse_extension_tool_sets(entry)
+
+        if name in _TEMPLATE_TOOL_SETS:
+            assert sets == {name: _TEMPLATE_TOOL_SETS[name]}
+        else:
+            assert sets == {}

@@ -46,6 +46,10 @@ tools:
       - llm_notes_list
 ```
 
+`config.example/lilla.yaml` のように 2 つの LLM ツールを `tools.sets` のセット `memory` にまとめておけば、
+`main` には `$memory`（notes のツールも使うなら `$notes` も）と書くだけで済みます。memory はビルトイン
+拡張でディレクトリを置かなくてよいため、セットは `extension.yaml` の `tool_sets` ではなく `lilla.yaml` に書きます。
+
 MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`entries` に `{content, created_at}` を
 追記順に持つ）です。`extension.yaml` の `config:` に書く項目は今は無く、省略します。
 
