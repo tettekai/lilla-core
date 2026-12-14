@@ -534,11 +534,14 @@ class TestLoadExtensions:
         assert result.returncode == 0, result.stderr
         assert "config_imported=False" in result.stdout
 
-    def test_logs_loaded_and_disabled_extensions(
+    def test_load_extensions_does_not_log_results(
         self, config_root: Path, register_module, make_extension,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """読み込んだ拡張と止めた拡張を INFO ログに出す。"""
+        """`load_extensions()` 自体は読み込みの結果をログに出さない。
+
+        ログの設定より前に呼ばれ、ここで出したログは捨てられるため。
+        """
         register_module("pack_a", extension=make_extension("a"))
         _write_ext(config_root, "a", "module: pack_a\n")
         _write_ext(config_root, "off", "enabled: false\n")
@@ -547,8 +550,60 @@ class TestLoadExtensions:
             ext_module.load_extensions()
 
         messages = [r.getMessage() for r in caplog.records]
+        assert not any(m.startswith("Extensions loaded") for m in messages)
+        assert not any(m.startswith("Extensions disabled") for m in messages)
+
+    def test_log_loaded_extensions_logs_loaded_and_disabled(
+        self, config_root: Path, register_module, make_extension,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """`log_loaded_extensions()` が読み込んだ拡張と止めた拡張を INFO ログに出す。"""
+        register_module("pack_a", extension=make_extension("a"))
+        _write_ext(config_root, "a", "module: pack_a\n")
+        _write_ext(config_root, "off", "enabled: false\n")
+        _write_ext(config_root, "also-off", "enabled: false\n")
+        ext_module.load_extensions()
+
+        with caplog.at_level(logging.INFO, logger=ext_module.__name__):
+            ext_module.log_loaded_extensions()
+
+        records = [
+            r for r in caplog.records
+            if r.getMessage().startswith(("Extensions loaded", "Extensions disabled"))
+        ]
+        assert [r.getMessage() for r in records] == [
+            "Extensions loaded: a, notes, memory",
+            "Extensions disabled: also-off, off",
+        ]
+        assert all(r.levelno == logging.INFO for r in records)
+
+    def test_log_loaded_extensions_omits_disabled_line_without_disabled(
+        self, config_root: Path, register_module, make_extension,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """止めた拡張が無ければ `Extensions disabled` の行は出さない。"""
+        register_module("pack_a", extension=make_extension("a"))
+        _write_ext(config_root, "a", "module: pack_a\n")
+        ext_module.load_extensions()
+
+        with caplog.at_level(logging.INFO, logger=ext_module.__name__):
+            ext_module.log_loaded_extensions()
+
+        messages = [r.getMessage() for r in caplog.records]
         assert "Extensions loaded: a, notes, memory" in messages
-        assert "Extensions disabled: off" in messages
+        assert not any(m.startswith("Extensions disabled") for m in messages)
+
+    def test_set_extensions_clears_disabled_names(
+        self, config_root: Path, register_module, make_extension,
+    ) -> None:
+        """拡張を登録し直したら、前の読み込みで止めた拡張の名前を残さない。"""
+        _write_ext(config_root, "off", "enabled: false\n")
+        ext_module.load_extensions()
+        assert ext_module.get_disabled_extension_names() == ["off"]
+
+        ext_module.set_extensions([make_extension("a")])
+
+        assert ext_module.get_disabled_extension_names() == []
 
 
 class TestRemovedSettings:

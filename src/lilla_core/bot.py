@@ -18,6 +18,7 @@ from lilla_core.core.extension import (
     dispatch_on_message,
     get_startup_repos,
     load_extensions,
+    log_loaded_extensions,
     run_setup_hooks,
 )
 
@@ -27,6 +28,8 @@ from lilla_core.core.extension import (
 # あわせて拡張が申告した YAML セクション・秘匿フィールドを `AppConfig` へ合成し、
 # プロセスの設定インスタンスとして据える。以降の `get_config()` がその結果を返すため、
 # 必ずコアの他の初期化処理より前に完了させる。
+# ログの設定（`setup_logging()`）はまだなので、読み込みの結果は下の
+# `log_loaded_extensions()` で出す。
 load_extensions()
 
 from lilla_core.bot_client import bot
@@ -54,12 +57,13 @@ from lilla_core.handlers.http_server import start_http_server, stop_http_server
 from lilla_core.services.llm_resolver import validate_llm_resolvers
 from lilla_core.core.llm_send_guard import preload_llm_send_blocklist
 
+# ログの設定は `load_extensions()` が合成した設定を使うため、その後でしか行えない。
+# それより前（`load_extensions()` とモジュールの import の間）に出たログは捨てられる。
 setup_logging()
+# `load_extensions()` の時点では出せなかった読み込みの結果を、ここでログに出す。
+log_loaded_extensions()
 
 logger = logging.getLogger(__name__)
-
-# 以下の import は、各モジュールが import 時に出すログを取りこぼさないよう
-# setup_logging() の後に行う（先頭の import ブロックへまとめないこと）。
 
 _config = get_config()
 
