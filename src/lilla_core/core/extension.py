@@ -759,6 +759,9 @@ _settings_models: dict[str, Any] = {}
 #: 拡張が `extension.yaml` の `tool_sets` で定義したツールセット（拡張名 → セット名 → 要素）。
 #: `set_extensions()` で空に戻し、`load_extensions()` が `set_extension_tool_sets()` で据える。
 _extension_tool_sets: dict[str, dict[str, list[str]]] = {}
+#: `extension.yaml` の `enabled: false` で止めた拡張の名前（`log_loaded_extensions()` 用）。
+#: `set_extensions()` で空に戻し、`load_extensions()` が据える。
+_disabled_extension_names: set[str] = set()
 _env_fields: dict[str, str] = {}
 _tool_context_providers: dict[str, ContextValueProvider] = {}
 _result_deliveries: dict[str, DeliveryFn] = {}
@@ -1684,6 +1687,8 @@ def set_extensions(extensions: list[Extension]) -> None:
     # ツールセットは `extension.yaml` 由来で、登録した拡張の組に結び付く。登録し直したら
     # 前の組のセットを残さない（`load_extensions()` が改めて据える）。
     _extension_tool_sets.clear()
+    # 止めた拡張の名前も `extension.yaml` 由来で、同じく `load_extensions()` が改めて据える。
+    _disabled_extension_names.clear()
 
     _clear_message_catalog_cache()
 
@@ -2305,11 +2310,29 @@ def load_extensions(config_root: Path | None = None) -> list[Extension]:
     set_extension_tool_sets(
         {name: sets for name, sets in tool_sets.items() if sets}, config.tools.sets
     )
+    _disabled_extension_names.update(disabled)
+    return get_extensions()
+
+
+def get_disabled_extension_names() -> list[str]:
+    """`load_extensions()` が `enabled: false` で読み込まなかった拡張の名前を昇順で返す。"""
+    return sorted(_disabled_extension_names)
+
+
+def log_loaded_extensions() -> None:
+    """読み込んだ拡張と止めた拡張を INFO ログに出す。
+
+    `load_extensions()` はログの設定（`setup_logging()`）より前に呼ばれ、その時点の
+    ログは捨てられるため、読み込みの結果はログの設定のあとにこの関数で出す。
+    読み込んだ拡張が無ければ `Extensions loaded`、止めた拡張が無ければ
+    `Extensions disabled` の行は出さない。
+    """
+    extensions = get_extensions()
     if extensions:
         logger.info("Extensions loaded: %s", ", ".join(ext.name for ext in extensions))
+    disabled = get_disabled_extension_names()
     if disabled:
-        logger.info("Extensions disabled: %s", ", ".join(sorted(disabled)))
-    return get_extensions()
+        logger.info("Extensions disabled: %s", ", ".join(disabled))
 
 
 def get_extensions() -> list[Extension]:
