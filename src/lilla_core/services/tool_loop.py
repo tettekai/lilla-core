@@ -13,9 +13,11 @@ LLM を呼ぶ → `tool_calls` を実行して結果を `tool` メッセージ�
 往復回数が上限に達したときの「打ち切り時のまとめ」（`llm.on_tool_call_limit: summarize`）
 だけはここで行う。会話と専門家ツールのどちらで上限に達しても同じ挙動にするため。
 
-呼び出し元が決めたツールをループの前に実行して、その呼び出しと結果を `messages` へ積む
-事前実行（`run_pre_tool_calls`）もここに置く。LLM が自分でツールを呼んだときと同じ形で
-積むため。
+呼び出し元が決めたツールをループの前に実行する事前実行（`run_pre_tool_calls`）と、
+その結果をシステムプロンプトへ入れる節の組み立て（`format_pre_tool_results`）もここに置く。
+事前実行の結果は `tool_calls` の形を真似て `messages` へ積まず、システムプロンプトの末尾に
+タグ形式で入れる（プロバイダーごとの推論フィールド `reasoning_content` などの送り返しの
+要求に左右されないようにするため）。
 """
 from __future__ import annotations
 
@@ -30,15 +32,17 @@ from lilla_core.api.llm_client import chat_to_llm_with_tools
 from lilla_core.core.config import get_config
 from lilla_core.core.exceptions import LLMError, LlmSendBlockedError, LlmSendGuardUnavailableError
 from lilla_core.loaders.llm_tool_loader import execute_tool_call
+from lilla_core.ui.messages import t
 from lilla_core.utils.datetime_utils import ensure_utc
+from lilla_core.utils.prompt_tags import neutralize_tag
 
 logger = logging.getLogger(__name__)
 
-# 事前実行の呼び出し ID の接頭辞。LLM が返す ID と区別できるよう、こちらで採番する。
-PRE_TOOL_CALL_ID_PREFIX = "pre_tool_call_"
-# 事前実行の要素からツール名を読み取れなかったときに、積む呼び出しへ使う関数名。
-# 空の関数名を送ると API に弾かれうるため、空にはしない。
+# 事前実行の要素からツール名を読み取れなかったときに、結果の節へ書くツール名。
 INVALID_PRE_TOOL_NAME = "invalid_pre_tool_call"
+# 事前実行の結果の節を囲むタグと、1 件ごとの結果のタグ。
+PRE_TOOL_RESULTS_TAG = "pre_tool_results"
+PRE_TOOL_RESULT_TAG = "tool_result"
 
 # 各 LLM 呼び出しの前に呼ばれ、その回に使うプロバイダー名を返すコールバック。
 # 引数はこのループで既に実行したツール名（出現順・重複あり）と、前回選んだプロバイダー名
@@ -188,6 +192,25 @@ class ToolLoopResult:
     iterations: int = 0
 
 
+@dataclass(frozen=True)
+class PreToolCallEntry:
+    """事前実行の 1 要素の結果。
+
+    Attributes
+    ----------
+    name : str
+        ツール名（読み取れない要素では `INVALID_PRE_TOOL_NAME`）。
+    arguments : dict
+        引数（読み取れない要素では空の dict）。
+    result : dict
+        ツールの結果。実行しなかった要素ではエラー内容の dict。
+    """
+
+    name: str
+    arguments: dict
+    result: dict
+
+
 @dataclass
 class PreToolCallsResult:
     """`run_pre_tool_calls` の結果。
@@ -199,10 +222,14 @@ class PreToolCallsResult:
         `run_tool_loop` の `initial_called_tool_names` へそのまま渡せる。
     needs_auth_list : list[dict]
         ツール結果の `needs_auth_list` を出現順に連結したもの。
+    entries : list[PreToolCallEntry]
+        要素ごとの結果（実行しなかったものも含め、渡された順）。
+        `format_pre_tool_results` でシステムプロンプトに入れる節にできる。
     """
 
     called_tool_names: list[str] = field(default_factory=list)
     needs_auth_list: list[dict] = field(default_factory=list)
+    entries: list[PreToolCallEntry] = field(default_factory=list)
 
 
 def _parse_arguments(tc: dict) -> tuple[Any, dict | None]:
@@ -307,20 +334,19 @@ def _check_pre_tool_call(item: Any, schemas: dict[str, dict]) -> tuple[str, dict
 
 
 async def run_pre_tool_calls(
-    messages: list[dict],
     pre_tool_calls: list,
     *,
     tools: list,
     llm_tools: dict,
     context: dict,
-) -> list[dict]:
-    """呼び出し元が決めたツールを順に実行し、呼び出しと結果を `messages` の末尾へ積む。
+) -> PreToolCallsResult:
+    """呼び出し元が決めたツールを順に実行し、要素ごとの結果を返す。
 
-    LLM が自分でツールを呼んだときと同じ形（assistant の `tool_calls` と `tool` の結果）で、
-    1 件ごとに 1 組ずつ積む。呼び出し ID は `PRE_TOOL_CALL_ID_PREFIX` + 連番で採番する。
+    `messages` には何も積まない。結果は `format_pre_tool_results` でシステムプロンプトに
+    入れる節にして LLM へ渡す（`run_conversation` がそうする）。
     実行してよいのは `tools`（LLM に渡す tools パラメータ）に関数名があるものだけ。
     要素の形が不正・使えないツール・引数が dict でない・必須の引数が無い・実行中の例外は
-    例外にせず、そのツールの結果としてエラー内容を積んで後続も続ける。実行は
+    例外にせず、その要素の結果としてエラー内容を返して後続も続ける。実行は
     `execute_tool_call` を通すため、通知（depth 0）・キャッシュも通常の呼び出しと同じ。
     往復回数の上限には数えない（呼び出し元はこのあと `run_tool_loop` を回す）。
     実行したツール名は、続く `run_tool_loop` の `initial_called_tool_names` に渡すと
@@ -328,8 +354,6 @@ async def run_pre_tool_calls(
 
     Parameters
     ----------
-    messages : list[dict]
-        LLM へ送るメッセージ列。その場で追記される。
     pre_tool_calls : list
         `{"tool": str, "args": dict}` の並び（`args` は省略可）。
     tools : list
@@ -342,11 +366,12 @@ async def run_pre_tool_calls(
     Returns
     -------
     PreToolCallsResult
-        実行したツール名と、ツール結果の `needs_auth_list` を出現順に連結したもの。
+        実行したツール名・ツール結果の `needs_auth_list` を出現順に連結したもの・
+        要素ごとの結果。
     """
     schemas = _schemas_by_function_name(tools)
     result = PreToolCallsResult()
-    for index, item in enumerate(pre_tool_calls):
+    for item in pre_tool_calls:
         tool_name, args, tool_result = _check_pre_tool_call(item, schemas)
         if tool_result is None:
             result.called_tool_names.append(tool_name)
@@ -359,25 +384,51 @@ async def run_pre_tool_calls(
                 tool_name,
                 tool_result.get("error"),
             )
-        call_id = f"{PRE_TOOL_CALL_ID_PREFIX}{index}"
-        messages.append({
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{
-                "id": call_id,
-                "type": "function",
-                "function": {
-                    "name": tool_name,
-                    "arguments": json.dumps(args, ensure_ascii=False, default=str),
-                },
-            }],
-        })
-        messages.append({
-            "role": "tool",
-            "tool_call_id": call_id,
-            "content": build_tool_message_content(tool_result),
-        })
+        result.entries.append(PreToolCallEntry(tool_name, args, tool_result))
     return result
+
+
+def _neutralize_pre_tool_tags(text: str) -> str:
+    """本文の中の事前実行の節のタグを無害化する（節から抜け出せないようにする）。"""
+    return neutralize_tag(neutralize_tag(text, PRE_TOOL_RESULTS_TAG), PRE_TOOL_RESULT_TAG)
+
+
+def _attribute(value: str, quote: str) -> str:
+    """`quote` で囲む属性値として埋め込めるように `value` を整える。
+
+    節のタグを無害化し、`&` と囲みの引用符を文字参照に、改行を空白にする。
+    """
+    reference = "&quot;" if quote == '"' else "&#39;"
+    value = _neutralize_pre_tool_tags(value).replace("&", "&amp;").replace(quote, reference)
+    return value.replace("\r", " ").replace("\n", " ")
+
+
+def format_pre_tool_results(entries: Sequence[PreToolCallEntry]) -> str:
+    """事前実行の結果を、システムプロンプトの末尾に入れる節にする。
+
+    `<pre_tool_results note="…">` の中に、要素ごとに `<tool_result name="…" arguments='…'>`
+    を並べる。`note` は UI 文言カタログの `conversation.pre_tool_results_note`。
+    中身は `build_tool_message_content()` の出力そのままで、本文・引数・ツール名に
+    含まれる節のタグは無害化する（ツール結果は外部のデータのため）。
+
+    Returns
+    -------
+    str
+        節の文字列。`entries` が空なら空文字。
+    """
+    if not entries:
+        return ""
+    note = _attribute(t("conversation.pre_tool_results_note"), '"')
+    lines = [f'<{PRE_TOOL_RESULTS_TAG} note="{note}">']
+    for entry in entries:
+        name = _attribute(entry.name, '"')
+        arguments = _attribute(json.dumps(entry.arguments, ensure_ascii=False, default=str), "'")
+        content = _neutralize_pre_tool_tags(build_tool_message_content(entry.result))
+        lines.append(f"<{PRE_TOOL_RESULT_TAG} name=\"{name}\" arguments='{arguments}'>")
+        lines.append(content)
+        lines.append(f"</{PRE_TOOL_RESULT_TAG}>")
+    lines.append(f"</{PRE_TOOL_RESULTS_TAG}>")
+    return "\n".join(lines)
 
 
 def _summary_provider_for(provider: str | None, use_final_reply_provider: bool) -> str | None:

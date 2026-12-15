@@ -266,20 +266,40 @@ reply = await run_conversation(
 )
 ```
 
-- 書かれた順に 1 件ずつ実行し、LLM が自分でツールを呼んだときと同じ形（assistant の
-  ツール呼び出しとツールの結果）で、最新の user メッセージのあとに積んでから通常の
-  ツールループに入ります。呼び出し ID は `pre_tool_call_0` から順に振ります
+- 書かれた順に 1 件ずつ実行し、結果をシステムプロンプトの末尾に次の形の節として足してから
+  通常のツールループに入ります。LLM が自分でツールを呼んだときの形（assistant のツール呼び出しと
+  ツールの結果のメッセージ）は真似しません。プロバイダーごとに異なる推論フィールド
+  （DeepSeek の thinking モードの `reasoning_content` など）の送り返しの要求に左右されないためです
+
+  ```
+  <pre_tool_results note="この応答の前にシステムが実行済み。…">
+  <tool_result name="llm_workroom_climate" arguments='{}'>
+  （ツールの結果）
+  </tool_result>
+  </pre_tool_results>
+  ```
+
+  - `note` の文言は UI 文言カタログ（`conversation.pre_tool_results_note`）にあり、`ui.locale` で切り替わります
+  - 中身は LLM がツールを呼んだときに `tool` メッセージへ入れるものと同じです
+  - 結果・引数・ツール名に `pre_tool_results` / `tool_result` のタグがあっても節から抜け出せないよう無害化し、
+    属性値の引用符は文字参照にします
+  - 節は `build_system_prompt` の出力（最近のリアクションの節を含む）より後ろ、システムプロンプト全体の末尾に置きます。
+    ツールループ・打ち切り時のまとめ・`final_reply_provider` の書き直しのどの LLM 呼び出しにも同じ節が付きます。
+    事前実行のあるターンでは、システムプロンプトのうち節より後ろ（会話履歴）の前綴キャッシュが効かなくなります
 - 実行できるのは、その会話で LLM に渡すツール（`allowed_tool_names` と
   `supported_client_type` で絞り込んだ後）だけです。専用の許可リストはありません
 - 存在しない・その会話で使えないツール、`args` が dict でない・必須の引数が無い、
   要素の形が不正、実行中の例外は、例外にせずそのツールの結果としてエラー内容を
-  LLM に渡し、後続の事前実行も続けます
+  同じ節に入れ、後続の事前実行も続けます
 - `tool_call_notifier` を渡していれば、通常のツール呼び出しと同じく実行前に
   通知します（depth は 0）
 - ツールループの往復回数の上限には数えません
 - 実行したツール名は、resolver 型のプロバイダーのスクリプトに渡す `called_tool_names` に
   最初の LLM 呼び出しから含まれます（エラーで実行しなかったものは含みません）
-- 呼び出しと結果は LLM に渡す `messages` にだけ積み、会話履歴（MongoDB）には保存しません
+- 結果はそのターンのシステムプロンプトにだけ入り、会話履歴（MongoDB）には保存しません。次のターンにも引き継ぎません
+- `lilla_core.services.tool_loop.run_pre_tool_calls()` を直接呼ぶ場合、引数に `messages` はありません
+  （`run_pre_tool_calls(pre_tool_calls, *, tools, llm_tools, context)`）。要素ごとの結果は戻り値の `entries` にあり、
+  `format_pre_tool_results(entries)` で上の節にできます
 - ツールなしの会話（`allowed_tool_names=[]`・`!disable_tools` 中など）では実行せず、
   WARNING ログを出して無視します
 
