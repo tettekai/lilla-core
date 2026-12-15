@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- DeepSeek の thinking モードで、`run_conversation()` の `pre_tool_calls`（ツールの事前実行）を使う応答が HTTP 400（`reasoning_content` の送り返しを要求）になるのを直した（#321）。これに伴い LLM に届く入力の形が変わる。これまでは事前実行の呼び出しと結果を、LLM がツールを呼んだときと同じ形（assistant の `tool_calls` と `tool` のメッセージ）で会話のメッセージ列に積んでいたが、今後はシステムプロンプトの末尾に `<pre_tool_results note="…">` の中に `<tool_result name="…" arguments='…'>` を並べた節として入れる。節はそのターンのすべての LLM 呼び出し（ツールループ・打ち切り時のまとめ・`final_reply_provider` の書き直し）に付き、会話履歴には保存しない。`note` の文言は UI 文言カタログの `conversation.pre_tool_results_note`。説明は `docs/ja/extensions.md`
 - 起動時の `Extensions loaded: ...` / `Extensions disabled: ...` の INFO ログが、ログの設定より前に `load_extensions()` の中で出ていたため捨てられ、起動ログに現れていなかったのを直した（#426）。`load_extensions()` はこれらのログを出さなくなり、新しく足した `core/extension.py` の `log_loaded_extensions()` を `bot.py` が `setup_logging()` の後に呼んで出す。止めた拡張の名前は `get_disabled_extension_names()` で読める。文言とレベルは変えていない
 - 信頼しない本文をタグで囲んで LLM へ渡す 3 か所（`!toolresult` の `<external_agent_response>`・`task_channel_summary` の `<channel_transcript>`・部屋のノートの `<channel_note>`）のタグ抜け出し対策が、`</tag>` / `<tag>` の形しか無害化せず、属性付き（`</channel_note x="y">`）・`<` の直後に空白のある形（`< /channel_note>`）・`>` の無い途中までの形を見逃していたのを、テンプレートのフィルタ `strip_tag` と同じ判定で `[tag名 tag]` に置き換えるようにした。判定は `utils/prompt_tags.py` に共通化した
 - `send_to_discord`（`task_scheduled_llm` とその派生の定期タスクの通知・`diary` の清書の報告などが使う）の `target` が `channel:` のとき、チャンネルが Discord クライアントのキャッシュに無いと送信が `AttributeError` で失敗していたのを、`dm:` と同じくキャッシュに無ければ API（`fetch_channel`）へ問い合わせて解決するようにした。チャンネルが無い・権限が無いときは Discord の例外がそのまま呼び出し元へ伝わる
