@@ -297,9 +297,6 @@ reply = await run_conversation(
 - 実行したツール名は、resolver 型のプロバイダーのスクリプトに渡す `called_tool_names` に
   最初の LLM 呼び出しから含まれます（エラーで実行しなかったものは含みません）
 - 結果はそのターンのシステムプロンプトにだけ入り、会話履歴（MongoDB）には保存しません。次のターンにも引き継ぎません
-- `lilla_core.services.tool_loop.run_pre_tool_calls()` を直接呼ぶ場合、引数に `messages` はありません
-  （`run_pre_tool_calls(pre_tool_calls, *, tools, llm_tools, context)`）。要素ごとの結果は戻り値の `entries` にあり、
-  `format_pre_tool_results(entries)` で上の節にできます
 - ツールなしの会話（`allowed_tool_names=[]`・`!disable_tools` 中など）では実行せず、
   WARNING ログを出して無視します
 
