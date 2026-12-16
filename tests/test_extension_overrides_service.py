@@ -106,11 +106,12 @@ class TestTargets:
             return cls()
 
         notes = _ext("lilla_core.extensions.notes", "notes")
+        memory = _ext("lilla_core.extensions.memory", "memory")
         official = _ext("lilla_core.extensions.diary", "diary")
         external = _ext("habits", "habits")
 
-        assert [svc.extension_kind(e) for e in (notes, official, external)] == [
-            "official", "official", "external",
+        assert [svc.extension_kind(e) for e in (notes, memory, official, external)] == [
+            "builtin", "builtin", "official", "external",
         ]
         assert svc.settings_hash_of(notes) == "#/settings/extensions/notes"
         assert svc.settings_hash_of(official) == "#/settings/extensions/diary"

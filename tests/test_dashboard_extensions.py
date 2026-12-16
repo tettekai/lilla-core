@@ -151,6 +151,20 @@ class TestList:
         assert items["plain"]["editable"] is False
         assert items["plain"]["settings_hash"] == "#/settings/extensions/plain"
 
+    async def test_builtin_extensions_have_builtin_kind(
+        self, client, make_extension, use_extensions
+    ) -> None:
+        """ビルトイン拡張（notes / memory）の `kind` は `builtin` で、ほかは従来どおり。"""
+        use_extensions(make_extension("notes"), make_extension("memory"), make_extension("plain"))
+
+        res = await client.get("/api/admin/extensions")
+
+        assert res.status == 200
+        items = {item["name"]: item for item in (await res.json())["items"]}
+        assert items["notes"]["kind"] == "builtin"
+        assert items["memory"]["kind"] == "builtin"
+        assert items["plain"]["kind"] == "external"
+
 
 class TestGeneral:
     """GET /api/admin/settings/general"""
