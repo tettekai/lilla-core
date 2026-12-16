@@ -481,15 +481,30 @@
             </div>
             <div class="settings-ext-list">
               <template x-for="item in exts.items" :key="item.name">
-                <button class="settings-ext-item" @click="navigateHash(item.settings_hash)">
-                  <span class="settings-ext-name">
-                    <span x-text="item.display_name"></span>
-                    <span class="badge level-info" x-show="item.kind === 'builtin'">Built-in</span>
-                    <span class="badge level-info" x-show="item.kind === 'official'">Official</span>
-                  </span>
-                  <span class="ext-sub" x-text="item.name"></span>
-                  <span class="ext-sub" x-show="!item.editable">設定する項目はありません</span>
-                </button>
+                <div class="settings-ext-entry">
+                  <!-- 設定する項目のある拡張: 選ぶとその拡張の設定を開く -->
+                  <template x-if="item.editable">
+                    <button class="settings-ext-item" @click="navigateHash(item.settings_hash)">
+                      <span class="settings-ext-name">
+                        <span x-text="item.display_name"></span>
+                        <span class="badge level-info" x-show="item.kind === 'builtin'">Built-in</span>
+                        <span class="badge level-info" x-show="item.kind === 'official'">Official</span>
+                      </span>
+                      <span class="ext-sub" x-text="item.name"></span>
+                    </button>
+                  </template>
+                  <!-- 設定する項目の無い拡張: 並べるだけで選べない -->
+                  <template x-if="!item.editable">
+                    <div class="settings-ext-item settings-ext-item-disabled">
+                      <span class="settings-ext-name">
+                        <span x-text="item.display_name"></span>
+                        <span class="badge level-info" x-show="item.kind === 'builtin'">Built-in</span>
+                        <span class="badge level-info" x-show="item.kind === 'official'">Official</span>
+                      </span>
+                      <span class="ext-sub" x-text="item.name"></span>
+                    </div>
+                  </template>
+                </div>
               </template>
             </div>
           </div>
