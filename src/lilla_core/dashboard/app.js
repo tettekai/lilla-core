@@ -805,11 +805,6 @@ function dashboardApp() {
       return item;
     },
 
-    kindLabel(kind) {
-      if (kind === 'official') return '公式の拡張機能';
-      return '拡張機能';
-    },
-
     // 設定画面を開いたとき・サブ画面を移ったときに呼ぶ。拡張の一覧はどのサブ画面でも
     // 取り直す（一覧の画面と各拡張の画面の両方が使うため）。
     async loadSettings() {

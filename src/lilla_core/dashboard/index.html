@@ -459,7 +459,9 @@
                   <template x-for="ext in general.data.extensions" :key="ext.name">
                     <div>
                       <span x-text="ext.display_name"></span>
-                      <span class="ext-sub" x-text="ext.name + '・' + kindLabel(ext.kind)"></span>
+                      <span class="badge level-info" x-show="ext.kind === 'builtin'">Built-in</span>
+                      <span class="badge level-info" x-show="ext.kind === 'official'">Official</span>
+                      <span class="ext-sub" x-text="ext.name"></span>
                     </div>
                   </template>
                 </dd>
@@ -482,7 +484,8 @@
                 <button class="settings-ext-item" @click="navigateHash(item.settings_hash)">
                   <span class="settings-ext-name">
                     <span x-text="item.display_name"></span>
-                    <span class="badge level-info" x-show="item.kind === 'official'">公式</span>
+                    <span class="badge level-info" x-show="item.kind === 'builtin'">Built-in</span>
+                    <span class="badge level-info" x-show="item.kind === 'official'">Official</span>
                   </span>
                   <span class="ext-sub" x-text="item.name"></span>
                   <span class="ext-sub" x-show="!item.editable">設定する項目はありません</span>
@@ -499,7 +502,8 @@
                   @click="navigateHash('#/settings/extensions')">← 拡張機能</button>
                 <h2 class="settings-title">
                   <span x-text="settingsItem().display_name"></span>
-                  <span class="badge level-info" x-show="settingsItem().kind === 'official'">公式</span>
+                  <span class="badge level-info" x-show="settingsItem().kind === 'builtin'">Built-in</span>
+                  <span class="badge level-info" x-show="settingsItem().kind === 'official'">Official</span>
                 </h2>
                 <a class="settings-open-page" x-show="settingsItem().page_hash" :href="settingsItem().page_hash"
                   x-text="settingsItem().display_name + 'を開く'"></a>

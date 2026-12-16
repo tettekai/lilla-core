@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lilla_core.core.extension import (
+    BUILTIN_EXTENSIONS,
     Extension,
     extension_display_name,
     get_dashboard_pages,
@@ -50,7 +51,8 @@ logger = logging.getLogger(__name__)
 #: 設定画面（SPA）のハッシュ。拡張は「拡張機能」の下の `#/settings/extensions/{name}` に置く。
 SETTINGS_EXTENSIONS_HASH = "#/settings/extensions"
 
-#: `list_editable()` の `kind`。公式拡張パック・それ以外（外部の拡張）。
+#: `list_editable()` の `kind`。ビルトイン拡張・それ以外の公式拡張パック・それ以外（外部の拡張）。
+KIND_BUILTIN = "builtin"
 KIND_OFFICIAL = "official"
 KIND_EXTERNAL = "external"
 
@@ -189,7 +191,12 @@ def _task_prompt_section(tool_name: str, info: dict, value: dict | None, default
 
 
 def extension_kind(ext: Extension) -> str:
-    """拡張の種類（`KIND_OFFICIAL` / `KIND_EXTERNAL`）を返す。"""
+    """拡張の種類（`KIND_BUILTIN` / `KIND_OFFICIAL` / `KIND_EXTERNAL`）を返す。
+
+    ビルトイン拡張（`BUILTIN_EXTENSIONS`）は公式拡張パックにも含まれるが、`KIND_BUILTIN` を優先する。
+    """
+    if ext.name in BUILTIN_EXTENSIONS:
+        return KIND_BUILTIN
     if is_official_extension(ext):
         return KIND_OFFICIAL
     return KIND_EXTERNAL
