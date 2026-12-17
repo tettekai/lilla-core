@@ -16,6 +16,7 @@
 
 ### Changed
 
+- ダッシュボードの設定画面「拡張機能」の一覧で、設定する項目の無い拡張のカードから「設定する項目はありません」の行をなくし、どのカードも表示名と拡張の名前の 2 行にした（#429）。項目の無い拡張のカードは薄く表示し、クリックしても個別の設定画面へ移動しない。`#/settings/extensions/{name}` を直接開いたときの表示と `GET /api/admin/extensions` の応答は変えていない
 - ダッシュボードの設定画面で、ビルトイン拡張（`notes` / `memory`）に「Built-in」、ほかの公式拡張パックの拡張に「Official」のバッジを付けるようにした（#430。以前はどちらも「公式」）。拡張機能の一覧・拡張 1 つの設定画面の見出し・設定画面「全般」の「読み込んでいる機能」で同じバッジを出し、「読み込んでいる機能」の表示名の下の行は拡張の名前だけにした。`GET /api/admin/extensions` と `GET /api/admin/settings/general` の `kind` は、ビルトイン拡張なら `builtin` を返す（以前は `official`）
 - **BREAKING**: 拡張の読み込みを、拡張ごとの設定ディレクトリ `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` で決めるようにした（#417 で入れた `lilla.yaml` の `extension_modules` を置き換える。#420）。`extension.yaml` のトップレベルのキーは `config`（拡張の設定。`cfg.extensions.<節名>` になる）・`module`（import パス。公式拡張パックは省略でき、`lilla_core.extensions.<名前の - を _ にしたもの>` になる）・`enabled`（既定 `true`。`false` ならディレクトリの中身を見ずに読み込まない）の 3 つだけ。空のファイルはすべて既定値として扱う。`extension.yaml` の無いディレクトリ（ビルトイン拡張を除く）・未知のキー・ディレクトリ名と拡張の `name` の不一致・import の失敗・公式拡張パックでないのに `module` が無い、はいずれも場所を示すエラーで起動を止める（`extensions/` 直下のファイルと `.` で始まるディレクトリは無視する）。設定ディレクトリは `sys.path` に足さない
 - **BREAKING**: `lilla.yaml` の `extension_modules` とトップレベルの `extensions:`（拡張の設定）を廃止した（#420）。どちらかが残っていると、`extension.yaml` への移行を案内するエラーで起動を止める（互換の読み替えはしない）。廃止した環境変数 `LILLA_EXTENSIONS` も、残っていれば同じく起動を止める。拡張の設定は各拡張の `extension.yaml` の `config:` へ移す。`settings_model()` の項目を `config:` に書くと、ダッシュボードへ移すよう案内して起動を止める
