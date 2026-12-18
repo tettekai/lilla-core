@@ -55,6 +55,17 @@ class TestResolveDiscordChannel:
         assert await resolve_discord_channel("555", bot) is channel
         bot.get_channel.assert_called_once_with(555)
 
+    @pytest.mark.parametrize("channel_id", ["not-a-number", "", None, "12.5"])
+    async def test_returns_none_on_invalid_channel_id(self, channel_id) -> None:
+        """整数として解釈できない ID は例外を投げず、API も呼ばずに None を返す。"""
+        bot = MagicMock()
+        bot.get_channel = MagicMock()
+        bot.fetch_channel = AsyncMock()
+
+        assert await resolve_discord_channel(channel_id, bot) is None
+        bot.get_channel.assert_not_called()
+        bot.fetch_channel.assert_not_called()
+
     @pytest.mark.parametrize("error_name", ["NotFound", "Forbidden", "HTTPException"])
     async def test_returns_none_on_fetch_error(self, error_name: str) -> None:
         """fetch_channel が Discord の HTTP 系例外を投げた場合は None を返す。"""

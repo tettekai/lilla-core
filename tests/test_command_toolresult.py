@@ -944,6 +944,21 @@ class TestDeliverToDiscord:
         assert message_ids == [1000]
         dm_channel.send.assert_called_once_with("結果")
 
+    async def test_falls_back_to_dm_on_invalid_channel_id(self) -> None:
+        """整数として解釈できないチャンネル ID は例外にせずオーナー DM へ送る。"""
+        bot = MagicMock()
+        bot.get_channel = MagicMock(return_value=None)
+        dm_channel = _attach_owner_dm(bot, dm_channel_id=888)
+
+        channel_id, message_ids = await toolresult._deliver_to_discord(
+            "not-a-number", "結果", bot
+        )
+
+        assert channel_id == 888
+        assert message_ids == [1000]
+        dm_channel.send.assert_called_once_with("結果")
+        bot.get_channel.assert_not_called()
+
     async def test_returns_all_chunk_ids(self) -> None:
         """複数チャンクに分割された場合は全メッセージ ID を返す。"""
         bot, _channel = _make_bot_with_channel()

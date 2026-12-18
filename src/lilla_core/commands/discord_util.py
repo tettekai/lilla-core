@@ -58,18 +58,26 @@ async def resolve_discord_channel(channel_id, bot):
     ない DM ではキャッシュミスが起きやすいため、キャッシュだけに頼ると解決できたはずの
     チャンネルを取りこぼす。
 
+    保存済みのレコード由来の ID が整数として解釈できない場合も、例外を投げずに
+    None を返す（呼び出し元の `!toolresult` がオーナー DM へフォールバックできるように）。
+
     Args:
-        channel_id: 解決するチャンネルの ID。
+        channel_id: 解決するチャンネルの ID（int / 数字の str）。
         bot: Discord クライアント。
 
     Returns:
         解決したチャンネル。解決できない場合は None。
     """
-    channel = bot.get_channel(int(channel_id))
+    try:
+        channel_id_int = int(channel_id)
+    except (TypeError, ValueError):
+        logger.warning("Invalid channel ID: %r", channel_id)
+        return None
+    channel = bot.get_channel(channel_id_int)
     if channel is not None:
         return channel
     try:
-        return await bot.fetch_channel(int(channel_id))
+        return await bot.fetch_channel(channel_id_int)
     except discord.NotFound:
         logger.warning("Channel not found: %s", channel_id)
     except discord.Forbidden:
