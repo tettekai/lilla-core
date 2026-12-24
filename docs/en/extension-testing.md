@@ -44,13 +44,16 @@ Two fixtures come with it, both function-scoped:
 Without pytest — or when a test needs finer control — use the helpers directly:
 
 ```python
-from lilla_core.testing import use_extensions, write_minimal_lilla_yaml
+from lilla_core.testing import (
+    use_extensions,
+    write_extension_yaml,
+    write_minimal_lilla_yaml,
+)
 
 
 def test_section(tmp_path):
-    write_minimal_lilla_yaml(
-        tmp_path, extra={"extensions": {"habits": {"channel": "habits-test"}}}
-    )
+    write_minimal_lilla_yaml(tmp_path)
+    write_extension_yaml(tmp_path, "habits", {"channel": "habits-test"})
 
     with use_extensions(extension, config_root=tmp_path) as cfg:
         assert cfg.extensions.habits.channel == "habits-test"
@@ -61,5 +64,13 @@ def test_section(tmp_path):
 raises. `write_minimal_lilla_yaml(directory, *, my_user_id=..., llm_name=..., extra=...)`
 writes the sections the core requires (`discord.my_user_id`, `llm.default` and the
 matching `llm.providers.<name>`, `tools.sets.main: []` (no tools), plus `ui.timezone: Asia/Tokyo` so dates do not depend
-on the OS timezone) and deep-merges `extra` on top for the sections an extension makes
-mandatory. It returns the path it wrote.
+on the OS timezone) and deep-merges `extra` on top (for when you want to add core-owned
+sections). It returns the path it wrote. Passing `extensions` / `extension_modules` in
+`extra` raises `ValueError`, because extension settings cannot be written in `lilla.yaml`.
+
+`write_extension_yaml(config_root, name, config=None, *, module=None, enabled=None)` writes
+`config_root/extensions/<name>/extension.yaml`. `config` is the extension's settings (what
+becomes `cfg.extensions.<section>`), and `module` / `enabled` are written only when passed.
+With none of them, the file is empty and everything loads with defaults.
+`use_extensions()` reads the `config` of the registered extensions from `extensions/` under
+`config_root` (`CONFIG_ROOT` when omitted) and composes it.

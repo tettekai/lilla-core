@@ -6,8 +6,8 @@
 An extension declares the config it adds, and the core composes one Pydantic model out
 of every declaration at startup. Writing an `AppConfig` subclass by hand and swapping it
 in via `set_config()` as an import side effect is no longer part of the contract: the
-composed instance replaces anything an extension sets during import, so the order of
-`LILLA_EXTENSIONS` does not affect config.
+composed instance replaces anything an extension sets during import, so the load order
+of extensions does not affect config.
 
 ```python
 class GoogleConfig(BaseModel):
@@ -30,16 +30,17 @@ class GoogleOAuthExtension(Extension):
 An extension adds at most **one** section model, and it never names the section itself:
 the key is its `name` with hyphens replaced by underscores (`google-oauth` →
 `google_oauth`; a name without hyphens is used as is). To carry several groups of
-settings, nest them as fields of that one model. Extension sections live under the
-core-owned `extensions:` key in `lilla.yaml`, never at the top level, so the core can add
-a top-level section later without clashing with any extension:
+settings, nest them as fields of that one model.
+
+The values go not in `lilla.yaml` but under `config:` in the extension's own
+`${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`
+([Loading extensions](extensions.md#loading-extensions)). Only core-owned sections are
+written in `lilla.yaml`.
 
 ```yaml
-dashboard:
-  port: 8765
-extensions:
-  google_oauth:
-    client_id: ...
+# ${CONFIG_ROOT}/extensions/google-oauth/extension.yaml
+config:
+  client_id: ...
 ```
 
 ## Reading it back
@@ -57,7 +58,7 @@ client_id = get_section("google-oauth", GoogleConfig).client_id
 ```
 
 It takes the extension's `name` (the section key works too), looks only under
-`extensions:` (read core sections such as `get_config().ui`
+`cfg.extensions` (read core sections such as `get_config().ui`
 directly) and raises `ValueError` when the section was never declared or is not an
 instance of the given model, so a misspelled name fails loudly instead of returning
 nothing.
@@ -65,11 +66,15 @@ nothing.
 ## Composition rules
 
 - A section is **required** when its model has at least one required field, and optional
-  otherwise. A required section missing from `lilla.yaml` fails at startup.
-- Unknown keys under `extensions:` fail at startup, so a leftover section for an
-  extension that is no longer loaded does not linger unnoticed. With no extensions
-  loaded, `extensions` is empty.
-- A declared section written at the top level instead of under `extensions:` also fails
+  otherwise. A required field missing from `config:` fails at startup.
+- Unknown keys under `config:` (including inside nested models) fail at startup, with their
+  location. Writing `config:` for an extension without `config_model()` (except an empty
+  `{}`), or writing a field of the settings edited on the dashboard (`settings_model()`),
+  fails too.
+- `extensions:` and `extension_modules` in `lilla.yaml` have been removed. If either is left
+  in, startup fails with a message pointing to where it moved (the same goes for operational
+  scripts that do not load extensions).
+- A declared section written at the top level of `lilla.yaml` also fails
   at startup, since otherwise it would be ignored and the model defaults would apply
   silently. A top-level key that is also a core section name is the core's and is left
   alone.

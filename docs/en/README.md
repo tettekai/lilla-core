@@ -39,12 +39,12 @@ The index of the lilla-core user documentation.
 - [Google OAuth / Calendar / Drive (official extension pack)](google.md) — extensions bundled in `lilla_core.extensions`
 - [Local file read / write (official extension pack)](files.md) — `lilla_core.extensions.files`
 - [Diary (official extension pack)](diary.md) — `lilla_core.extensions.diary`
-- [Notes store (built-in feature)](notes.md) — the always-on `notes` (`lilla_core.extensions.notes`)
-- [Memory (built-in feature)](memory.md) — the always-on `memory` (`lilla_core.extensions.memory`); remember, nightly organizing, and `memory/core.md`
+- [Notes store (official extension pack)](notes.md) — `lilla_core.extensions.notes`
+- [Memory (official extension pack)](memory.md) — `lilla_core.extensions.memory`; remember, nightly organizing, and `memory/core.md`
 
 ## Extensions
 
-- [Extension basics](extensions.md) — method table, collision rules, locale catalogs, dependencies, compatibility
+- [Extension basics](extensions.md) — loading (`extension.yaml`), method table, collision rules, locale catalogs, dependencies, compatibility
 - [Writing commands and running them outside Discord](commands.md) — `CommandContext` and `dispatch_command`
 - [Config composition](extension-config.md) — `config_model()` / `env_fields()` / `get_section()`
 - [Extension default prompts and overrides](extension-prompt.md) — `default_prompt()` and `extension_overrides`

@@ -9,8 +9,8 @@ implementation" with `Extension.file_storages()`, and consumers (such as the dia
 write-out) look it up by name. Consumers do not import the implementation's module and need not
 `requires` the declaring extension.
 
-Two of the extensions bundled with the core declare one (`notes` is a built-in feature that is
-always available, while `files` is available only when listed in `LILLA_EXTENSIONS`).
+Two of the extensions bundled with the core declare one (both are available only when enabled by
+placing `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`).
 
 | Name | Extension | Logical path |
 |------|-----------|--------------|

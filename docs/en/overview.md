@@ -15,8 +15,8 @@ replies.
 Character settings, domain-specific tools (integrations with external services, etc.),
 and purpose-specific HTTP servers (a machine-facing Bearer API, say) — anything that
 varies per user — are kept out of the core. Such elements are added from the outside by
-subclassing `Extension` (`core/extension.py`) and listing the module in the
-`LILLA_EXTENSIONS` environment variable, which is loaded at startup
+subclassing `Extension` (`core/extension.py`) and placing
+`${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`, which is loaded at startup
 ([Extension basics](extensions.md)).
 
 The observability dashboard is the one exception: the core owns it, because everything

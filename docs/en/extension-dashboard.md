@@ -58,8 +58,7 @@ navigation tab is still `DashboardPage.label`.
 
 When an extension with a tab also has something editable on the settings page (on-screen
 settings, a default prompt, or bundled scheduled tasks), its entry in `GET /api/dashboard/nav`
-carries `settings_hash` (`#/settings/extensions/{name}`; `#/settings/{name}` for a built-in
-feature), and the SPA shows a "⚙ Settings" link above the tab. Conversely, the settings page
+carries `settings_hash` (`#/settings/extensions/{name}`), and the SPA shows a "⚙ Settings" link above the tab. Conversely, the settings page
 links back to the tab with "Open <display name>".
 
 ## Name and path validation

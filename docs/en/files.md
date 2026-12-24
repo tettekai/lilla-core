@@ -14,38 +14,42 @@ everything under them) are accessible. Settings and error handling follow the
 
 ## Enabling
 
+Place `${CONFIG_ROOT}/extensions/files/extension.yaml`. The easiest way is to copy the bundled
+template and edit it ([Loading extensions](extensions.md#loading-extensions)). Because this is an
+extension of the official extension pack, `module` can be omitted.
+
 ```bash
-export LILLA_EXTENSIONS=files
-# Same as the full path: export LILLA_EXTENSIONS=lilla_core.extensions.files
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
 ```
 
-There is no ordering constraint when listing it together with other extensions.
+It depends on no other extension.
 
 ## Settings
 
 ```yaml
-extensions:
-  files:
-    # Directories that may only be read.
-    read_only_dirs:
-      - /srv/lilla/docs
-      # UNC paths and mount points work as-is, as long as the OS can open them as normal paths.
-      # - '\\nas\share\manuals'
-    # Directories that may be read and written.
-    writable_dirs:
-      - /srv/lilla/notes
-      # Use a mapping to change the name the LLM uses (default: the last path component).
-      - path: /home/me/Documents/lilla
-        name: mydocs
-    # Maximum number of characters file_read returns at once (default 100000).
-    max_read_chars: 100000
+# ${CONFIG_ROOT}/extensions/files/extension.yaml
+config:
+  # Directories that may only be read.
+  read_only_dirs:
+    - /srv/lilla/docs
+    # UNC paths and mount points work as-is, as long as the OS can open them as normal paths.
+    # - '\\nas\share\manuals'
+  # Directories that may be read and written.
+  writable_dirs:
+    - /srv/lilla/notes
+    # Use a mapping to change the name the LLM uses (default: the last path component).
+    - path: /home/me/Documents/lilla
+      name: mydocs
+  # Maximum number of characters file_read returns at once (default 100000).
+  max_read_chars: 100000
 ```
 
 | Setting | Description |
 |---------|-------------|
-| `extensions.files.read_only_dirs` | List of directories that may only be read (empty by default) |
-| `extensions.files.writable_dirs` | List of directories that may be read and written (empty by default) |
-| `extensions.files.max_read_chars` | Maximum number of characters `llm_file_read` returns at once (default `100000`) |
+| `config.read_only_dirs` | List of directories that may only be read (empty by default) |
+| `config.writable_dirs` | List of directories that may be read and written (empty by default) |
+| `config.max_read_chars` | Maximum number of characters `llm_file_read` returns at once (default `100000`) |
 
 - Each item is either a path string or a mapping with `path` and `name`. Paths must be absolute
   (relative paths, blank strings, and URL forms such as `smb://` fail at startup). Whether the
@@ -74,6 +78,12 @@ without a last component (such as `/`) also needs `name`.
 The tool implementations live in the `files` extension, and the YAML files go in the user's
 `${CONFIG_ROOT}/tools/` (the extension does not bundle YAML). Only place the ones you use (to keep
 it read-only, do not place `llm_file_write.yaml`; the write tool is then not visible to the LLM).
+
+To use them in normal conversations, list the stems in `tools.sets.main` in `lilla.yaml`, or refer
+to the set `files` defined in the template's (`config_template/`) `extension.yaml` as `$files`
+([Extension tool sets](extensions.md#extension-tool-sets-tool_sets)). If you leave out the YAML of
+some tool, remove its stem from the set too (a set containing a tool that is not loaded fails at
+startup).
 
 ```yaml
 # ${CONFIG_ROOT}/tools/llm_file_list.yaml

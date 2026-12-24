@@ -36,6 +36,9 @@ same stem fail at startup.
 To change values in a bundled YAML, put a YAML with the same stem in
 `${CONFIG_ROOT}/extensions/<extension name>/tools/`. Write **only the keys you want to change**
 in that file; it is layered onto the bundled one per top-level key.
+`extensions/<extension name>/` is the very directory that loads the extension, so it also needs an
+`extension.yaml` ([Loading extensions](extensions.md#loading-extensions)). The `tools/` of an
+extension with `enabled: false` in its `extension.yaml` is not looked at.
 
 ```yaml
 # ${CONFIG_ROOT}/extensions/notes/tools/llm_notes_write.yaml (no need to write type)
@@ -51,7 +54,7 @@ enabled: false
   - `${CONFIG_ROOT}/tools` has a YAML with the same stem as a tool an extension bundles
     (put overrides in `extensions/<extension name>/tools/`)
   - `extensions/<extension name>/tools/` has a YAML whose stem that extension does not bundle
-  - `extensions/` has a directory named after an extension that is not loaded
+  - `extensions/` has a directory without an `extension.yaml`
   - the YAML syntax is broken, or the top level is not a dict
 - Whether the tool accepts the keys you write (spelling or valid values) is not checked. The
   behavior is not guaranteed when you write keys or values the tool does not accept.
@@ -108,6 +111,11 @@ tools:
 
 - Each entry of a set is a tool YAML stem, or a reference to another set written as `$`
   followed by the set name. `main` may include other sets, like `$health`
+- Sets that an extension defines in `tool_sets` of its `extension.yaml` can also be referred to as
+  `$` followed by the set name (such as `$google-calendar`;
+  [Extension tool sets](extensions.md#extension-tool-sets-tool_sets)). An extension's sets are never
+  added to `main` automatically. Writing a set in `tools.sets` with the same name as an extension's
+  set fails at startup
 - Set names may only use ASCII letters, digits, `-` and `_`, and are case sensitive. The
   only reserved name is `main`. An empty name, or one containing `$` or other characters,
   makes startup fail
