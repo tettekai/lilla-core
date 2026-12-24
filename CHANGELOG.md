@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
 ### Added
 
 - 拡張の `extension.yaml` のトップレベルに `tool_sets` を書けるようにした（#421）。形式は `lilla.yaml` の `tools.sets` と同じ（セット名 → ツール YAML の stem か `$セット名` の並び）で、`tools.sets`（`main` を含む）から `$セット名` で参照できる。拡張のセットの中から他のセットを `$` で参照してもよい。`main` へは自動で足さない。セット名の規則は `tools.sets` と同じで、`main` の定義・`tools.sets` や他の拡張のセットとの名前の衝突は起動を止める。ロード済みでないツール名・未知のセットの参照・循環は `tools.sets` と同じく起動時に検出する。`enabled: false` の拡張のセットは存在しないものとして扱う。ツールを持つ公式拡張パックの拡張（`files` / `google-calendar` / `google-drive` / `diary`）の雛形に、拡張名と同じ名前のセットを書いた。ビルトインの `notes` / `memory` はディレクトリを置かないのが標準のため雛形にはセットを書かず、`config.example/lilla.yaml` の `tools.sets` に `notes` / `memory` のセットの例を足した。`lilla_core.testing.write_extension_yaml()` に `tool_sets` 引数を足し、`use_extensions()` も `tool_sets` を読んで登録する。説明は `docs/ja/extensions.md` と `docs/ja/tools.md`
