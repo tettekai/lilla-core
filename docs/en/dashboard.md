@@ -158,13 +158,12 @@ wording is hard-coded in Japanese.
 
 ## Settings
 
-Settings (top-right menu, `#/settings`) switches between three items in the left menu.
+Settings (top-right menu, `#/settings`) switches between two items in the left menu.
 
 | Menu | Hash | What it shows |
 |------|------|------|
 | General | `#/settings` | A summary of how the core currently behaves (display language, timezone, LLM providers and the one in use, tool disabling, the internal scheduler, the listen addresses of the dashboard and the shared HTTP server, loaded extensions). **Read-only**; the source of truth is `lilla.yaml` (there is no path to change it from the screen, so it is not managed twice). Secrets (values from `.env`) and provider URLs are not shown |
-| Built-in features (currently Notes and Memory) | `#/settings/{name}` | Settings of the built-in extensions (`BUILTIN_EXTENSION_MODULES`). They are not in the extensions list but sit beside General |
-| Extensions | `#/settings/extensions` | The list of the other loaded extensions. Extensions with nothing to configure are listed too, and those from the official extension pack carry an "Official" mark. Selecting one opens its settings at `#/settings/extensions/{name}` |
+| Extensions | `#/settings/extensions` | The list of loaded extensions (including Notes and Memory). Extensions with nothing to configure are listed too, but they are dimmed and cannot be selected. The built-in extensions (Notes and Memory) carry a "Built-in" badge, and the other extensions of the official extension pack an "Official" badge (external extensions have no badge). The loaded features shown under General carry the same badges next to the display name, with the extension's name below it. Selecting an extension that has something to configure opens its settings at `#/settings/extensions/{name}` |
 
 The list and headings use the extension's display name (`Extension.display_name()`; `name` if
 unset). An extension that has a screen links from its settings to the screen with "Open

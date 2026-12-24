@@ -14,13 +14,17 @@ Drafts live in MongoDB; the fair copy is written under `diary/` of the
 
 ## Enabling
 
+Place `${CONFIG_ROOT}/extensions/diary/extension.yaml` (there is nothing to write in it, so an
+empty file is fine; see [Loading extensions](extensions.md#loading-extensions)).
+
 ```bash
-export LILLA_EXTENSIONS=diary
-# The full path works the same: export LILLA_EXTENSIONS=lilla_core.extensions.diary
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+cp -r "$LILLA_CORE/extensions/diary/config_template" "$CONFIG_ROOT/extensions/diary"
 ```
 
-There is no ordering constraint when you list it with other extensions. notes is a built-in
-feature that is always loaded, so you do not need to list notes for the fair copy.
+[notes](notes.md), where the fair copy is saved, is a built-in extension that is always loaded, so
+there is nothing else to place (if you do not use the fair copy, turn its storage off in the
+dashboard settings).
 
 The tool YAML and task YAML ship with the extension, so the following are loaded even if you do
 not put them in `${CONFIG_ROOT}/tools` (to change one, put a YAML with the same stem in
@@ -47,13 +51,17 @@ tools:
       - llm_diary_draft_set
 ```
 
+The `extension.yaml` in the template (`config_template/`) defines a set `diary` in `tool_sets` that
+groups these two, so you can also just write `$diary` in `main`
+([Extension tool sets](extensions.md#extension-tool-sets-tool_sets)).
+
 ## Settings
 
-`extensions.diary` in `lilla.yaml` currently has no items (you can omit the section). Settings
+There are currently no items to write under `config:` in `extension.yaml` (omit it). Settings
 are made on the **observability dashboard** via the top-right menu → **Settings** →
 **Extensions** → **Diary** → the "Settings" card, and the values are stored in MongoDB's
-`extension_settings` (the `diary` document). Writing the items below under `extensions.diary` in
-`lilla.yaml` makes startup fail with an error that points to where they moved.
+`extension_settings` (the `diary` document). Writing the items below under `config:` in
+`extension.yaml` makes startup fail with an error that points to where they moved.
 
 | Item | Meaning |
 |------|---------|
@@ -123,8 +131,8 @@ notes' Git repository.
     it writes to `diary/diary/...`.
   - If a saved path does not match the rules above, loading the settings fails with a "stored
     value is invalid" error (it is not silently replaced with the default).
-- notes can only be written under directories declared by loaded extensions. If you remove
-  `diary` from `LILLA_EXTENSIONS`, `diary/` also disappears from where notes can be written.
+- notes can only be written under directories declared by loaded extensions. If you stop
+  loading `diary` (delete its directory, or `enabled: false`), `diary/` also disappears from where notes can be written.
 - Change the time on the dashboard's Settings page under `tasks.task_write_diary`, and the
   destination in `${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml` (write only
   `target`).

@@ -4,7 +4,7 @@
 > differ, the Japanese version is authoritative.
 
 An extension can carry the prompt it relies on as a default in its code. Just enabling it
-through `LILLA_EXTENSIONS` puts that prompt into the system prompt, so users do not need to
+through `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml` puts that prompt into the system prompt, so users do not need to
 add to the `prompt.system` file. Without editing code or files, a user can override the text
 per extension with a single MongoDB document.
 
@@ -198,8 +198,8 @@ expansion of the appended text.
 
 ## Insertion position
 
-The chosen texts are joined in the order of `LILLA_EXTENSIONS`, separated by blank lines, and
-inserted at the position below. They are layered on top of the existing system prompt, not
+The chosen texts are joined in the load order of the extensions (decided by the core from
+`requires`), separated by blank lines, and inserted at the position below. They are layered on top of the existing system prompt, not
 replacing it.
 
 ```

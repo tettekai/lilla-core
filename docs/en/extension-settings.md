@@ -12,7 +12,7 @@ dashboard's **Settings** page (top-right menu, `#/settings`; per-extension setti
 
 | | Where it lives | Edited via | Takes effect |
 |---|---|---|---|
-| `config_model()` | `extensions.<section>` in `lilla.yaml` ([Config composition](extension-config.md)) | A file | At startup |
+| `config_model()` | `config` in `extension.yaml` ([Config composition](extension-config.md)) | A file | At startup |
 | `settings_model()` (this page) | MongoDB's `extension_settings` (the settings **proper**) | The dashboard | From the next piece of work |
 | `extension_overrides` | MongoDB (**overrides** of `default_prompt()` and of bundled task defaults) | The dashboard | [Prompt](extension-prompt.md) / [Tasks](extension-task-override.md) |
 
@@ -61,7 +61,7 @@ class DiaryExtension(Extension):
   mistake), fails at load.
 - Having a field with the same name as one in `config_model()` is a double declaration of
   ownership and fails at load.
-- Writing a `settings_model()` field under `extensions.<section>` in `lilla.yaml` fails at
+- Writing a `settings_model()` field under `config` in `extension.yaml` fails at
   startup, pointing to where it moved (the dashboard's Settings page). The YAML value is
   neither silently discarded nor used.
 - The input control on the screen follows the field's type. Currently supported are strings

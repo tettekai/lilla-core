@@ -1,11 +1,11 @@
-# Notes store (built-in feature)
+# Notes store (official extension pack)
 
 > This page is a translation of the [Japanese original](../ja/notes.md). If the two
 > differ, the Japanese version is authoritative.
 
 The notes store (`notes`) is a place for text that works with no configuration. It is a
-**built-in feature** of lilla-core and is always enabled, even if it is not listed in
-`LILLA_EXTENSIONS`. Its contents are a set of "path + body" files in a bare Git repository on
+built-in extension of lilla-core's official extension pack and is always loaded (it cannot be
+disabled). Place `${CONFIG_ROOT}/extensions/notes/extension.yaml` only to change its settings. Its contents are a set of "path + body" files in a bare Git repository on
 disk, and each write becomes one commit (creation and update times are taken from the commit
 time). You use it in four ways.
 
@@ -23,16 +23,27 @@ time). You use it in four ways.
 
 ## Enabling
 
-No configuration is needed. At startup the core always loads it (it goes first among the loaded
-extensions) and opens the repository at `repo_path` (default `/app/data/notes.git`). If the path
-does not exist or is an empty directory, it creates a bare repository with a `main` branch.
-MongoDB is not used. The storage `get_file_storage("notes")` and the dashboard's "Notes" page are
-always available too. Other extensions can therefore rely on notes being there without writing
-`requires`.
+notes is a built-in extension and is always loaded even if you place nothing (it cannot be
+disabled). Only to change settings from their defaults, place
+`${CONFIG_ROOT}/extensions/notes/extension.yaml` and write them under `config:`. The easiest way is
+to copy the bundled template ([Loading extensions](extensions.md#loading-extensions)). Writing
+`enabled: false` or `module` in `extension.yaml` fails at startup.
 
-It is implemented as an extension written to the `Extension` contract (`name = "notes"`), and the
-package sits in the same `lilla_core.extensions.notes` as the official extension pack, but it is
-not an extension that is only enabled when listed, like `files` or the Google ones.
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+cp -r "$LILLA_CORE/extensions/notes/config_template" "$CONFIG_ROOT/extensions/notes"
+```
+
+At startup it opens the repository at `repo_path` (default `/app/data/notes.git`). If the path
+does not exist or is an empty directory, it creates a bare repository with a `main` branch and
+adds, as the first commit, a root `.gitignore` that ignores junk files created by the OS
+(`.DS_Store`, `Thumbs.db`, `desktop.ini`). Nothing is added when it opens an existing repository.
+MongoDB is not used. The storage `get_file_storage("notes")` and the dashboard's "Notes" page
+become available too.
+
+Because notes is always loaded, other extensions can rely on the storage `notes` being there. An
+extension that wants to make the dependency explicit declares `requires = ("notes",)` (as
+[`memory`](memory.md) does).
 
 ### Where the repository lives
 
@@ -48,8 +59,8 @@ services:
 ```
 
 When the repository cannot be opened (not writable, points at a file, a non-empty non-Git
-directory, or a repository with a working tree), notes, being a built-in feature, does not stop
-the whole bot: it logs an ERROR and startup continues. Note reads and writes reopen the
+directory, or a repository with a working tree), notes does not stop the whole bot, so that
+features other than notes stay usable: it logs an ERROR and startup continues. Note reads and writes reopen the
 repository each time, and if it cannot be opened only that operation fails.
 
 The repository is an ordinary Git repository, so you can look at its history with `git log` and
@@ -66,40 +77,37 @@ was used in production). Delete them by hand if you do not need them.
 
 ### Migrating from the earlier setup
 
-Earlier you enabled it by listing `notes` (or `lilla_core.extensions.notes`) in
-`LILLA_EXTENSIONS`. If it is still there, startup does not fail and it is not loaded twice. The
-entry is skipped and the following warning is logged.
-
-```text
-Extension module 'notes' is now a built-in feature and is always loaded; skipping it. Remove it from LILLA_EXTENSIONS.
-```
-
-When the warning appears, remove notes from `LILLA_EXTENSIONS`. The settings
-(`extensions.notes`) keep working as they are.
+notes used to be a built-in feature that was always loaded without writing anything in
+`lilla.yaml`, with its settings under `extensions.notes` in `lilla.yaml`. It is still always loaded,
+but the settings now go in `${CONFIG_ROOT}/extensions/notes/extension.yaml`. Move the items you had
+under `extensions.notes` to `config:` in that `extension.yaml` (startup fails if `extensions:` is
+left in `lilla.yaml`).
 
 ## Settings
 
-Settings are optional, and the whole section can be omitted.
+Write them under `config:` in `extensions/notes/extension.yaml`. Every item is optional, and you can
+omit `config:` altogether (or the whole directory). Writing `enabled: false` or `module` in
+`extension.yaml` fails at startup.
 
 ```yaml
-extensions:
-  notes:
-    # Maximum body of one file (characters; default 1000000, maximum 3000000).
-    max_content_chars: 1000000
-    # Maximum characters notes_read returns at once (default 100000).
-    max_read_chars: 100000
-    # The bare Git repository that stores the notes (absolute path; default /app/data/notes.git).
-    repo_path: /app/data/notes.git
-    # Notify when one write removes this many lines or more (default 50).
-    deletion_alert_lines: 50
+# ${CONFIG_ROOT}/extensions/notes/extension.yaml
+config:
+  # Maximum body of one file (characters; default 1000000, maximum 3000000).
+  max_content_chars: 1000000
+  # Maximum characters notes_read returns at once (default 100000).
+  max_read_chars: 100000
+  # The bare Git repository that stores the notes (absolute path; default /app/data/notes.git).
+  repo_path: /app/data/notes.git
+  # Notify when one write removes this many lines or more (default 50).
+  deletion_alert_lines: 50
 ```
 
 | Setting | Meaning |
 |---------|---------|
-| `extensions.notes.max_content_chars` | Upper limit of one file's body (characters). A write that exceeds it (for an append, the total after appending) is refused |
-| `extensions.notes.max_read_chars` | Maximum characters `llm_notes_read` returns at once |
-| `extensions.notes.repo_path` | Directory of the bare Git repository that stores the notes (absolute paths only) |
-| `extensions.notes.deletion_alert_lines` | If one write removes this many lines or more, notify the error notification channel (1 or more; the write is not stopped) |
+| `config.max_content_chars` | Upper limit of one file's body (characters). A write that exceeds it (for an append, the total after appending) is refused |
+| `config.max_read_chars` | Maximum characters `llm_notes_read` returns at once |
+| `config.repo_path` | Directory of the bare Git repository that stores the notes (absolute paths only) |
+| `config.deletion_alert_lines` | If one write removes this many lines or more, notify the error notification channel (1 or more; the write is not stopped) |
 
 The former `history_retention_days` has been removed (history stays as Git commits and does not
 expire). If it is left in, startup fails with a message telling you to delete it.
@@ -206,6 +214,10 @@ tools:
       - llm_notes_search
 ```
 
+If you group the four tools into a set `notes` in `tools.sets`, as `config.example/lilla.yaml` does,
+you only need to write `$notes` in `main`. Because notes is a built-in extension that needs no
+directory, write the set in `lilla.yaml`, not in `tool_sets` of `extension.yaml`.
+
 To change one, place a YAML with the same stem in `${CONFIG_ROOT}/extensions/notes/tools/` and write
 only the keys you want to change (for example, to change the description; see
 [Tool contracts](tools.md#overriding-bundled-tools-advanced)). Writing `enabled: false` stops only
@@ -291,10 +303,25 @@ new commit, and the content before restoring becomes the new "previous version",
 can be undone too. For versions older than that, look at the repository directly with `git log`
 and the like.
 
+## Where notifications go
+
+The notifications in the sections below go to different Discord channels depending on their level.
+
+| Level | Destination | Notifications |
+|-------|-------------|---------------|
+| INFO | Info channel (`discord.info_channel_id`) | Changes to declared files |
+| WARNING | Info channel (`discord.info_channel_id`) | Large deletions, and changes to `lilla-` keys in FrontMatter |
+| ERROR | Error notification channel (`discord.error_channel_id`) | Unexpected tool errors and the like |
+
+Both channels are optional. If one is unset, notifications of its levels are not sent to Discord and
+only go to the log. They are not sent to the other channel instead (if `info_channel_id` is unset and
+only the error notification channel is set, INFO / WARNING do not reach the error notification
+channel). The result of the write does not change with whether a destination is set.
+
 ## Notification of large deletions
 
 If an overwrite, deletion or restore removes `deletion_alert_lines` (default 50) lines or more, it
-is logged at WARNING and the error notification channel (`discord.error_channel_id`) is notified.
+is logged at WARNING and the info channel (`discord.info_channel_id`) is notified.
 Deleting a file counts all its lines as removed. `append` removes no lines and is not covered.
 
 The notification contains the path, the numbers of added and removed lines and the commit hash,
@@ -302,13 +329,33 @@ and attaches the diff (unified diff) as a `.patch` file (an overly long diff is 
 write itself is not stopped, so if the change was unintended, restore it from "Previous version"
 or retrieve it from Git using the commit hash.
 
+## Warning about changes to `lilla-` keys in FrontMatter
+
+FrontMatter keys starting with `lilla-` (for example `lilla-cache-expiration-minutes` for the
+[cache](#keeping-read-notes-in-the-conversation-cache)) change how lilla behaves. When a write by the
+LLM tool (`llm_notes_write`) adds, changes or removes one of these keys, it is logged at WARNING and
+the info channel (`discord.info_channel_id`) is warned. The write itself is not stopped.
+
+- Only writes by the LLM tool are covered. This includes not only normal conversation but also
+  scheduled tasks (such as memory's `task_memory_review`) calling `llm_notes_write`. Edits,
+  deletions and restores on the dashboard, pushes to `/notes.git`, and writes from code through the
+  storage `notes` (`NotesStorage`; the diary's fair copy and so on) do not trigger the warning
+- Creating a new file that has a `lilla-` key is warned about as an "addition"
+- There is no warning when only keys not starting with `lilla-` changed, or when the value is the
+  same before and after
+- The warning contains the path, the changed keys with their values before and after (long values
+  are truncated), and the commit hash
+- When the FrontMatter cannot be read as YAML (or is not a dict), only a WARNING is logged and the
+  result of the write does not change. The same goes for a failed notification
+
 ## Notification of changes to declared files
 
 An extension can declare, with `Extension.notes_watched_paths()` (async), the paths of files it wants
 to be told about when they change. When a declared file changes, by any route (LLM tools, the
-dashboard, a push to `/notes.git`, deletion or restore), the error notification channel is told the
-path, the numbers of added and removed lines and the commit hash, with the diff attached as a
-`.patch`. Writes that do not change the content are not notified.
+dashboard, a push to `/notes.git`, deletion or restore), it is logged at INFO and the info channel
+(`discord.info_channel_id`) is told the path, the numbers of added and removed lines and the commit
+hash, with the diff attached as a `.patch`. Declared files changing is normal operation, so this is
+sent as information (INFO), not as a warning (WARNING). Writes that do not change the content are not notified.
 
 ```python
 class MyExtension(Extension):
@@ -372,6 +419,12 @@ refused, and the reason appears in the `git push` output as
   - The path rules and the [top-level directories that can be written to](#top-level-directories-that-can-be-written-to).
     Adding or changing files directly under the root, or under undeclared top levels, is refused.
     File names must already be NFC-normalized
+  - The only exception is the root `.gitignore`, which can be added, changed and deleted, but only by
+    a push (the other checks still apply). Other dotfiles such as `.gitattributes`, and other files
+    directly under the root, are refused as before. The LLM tools, the dashboard and the storage
+    `notes` cannot write even the root `.gitignore`. A `.gitignore` in a subdirectory (such as
+    `user/.gitignore`) is treated like any other file. For an existing repository created before
+    `.gitignore` was included, add it by hand in a cloned working directory and push it
   - Regular files only (symbolic links and submodules are refused)
   - UTF-8 text, at most `max_content_chars`
   - Deletion can be done anywhere, as with a normal deletion
