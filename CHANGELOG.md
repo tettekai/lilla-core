@@ -7,6 +7,36 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+### Added
+
+- 拡張の `extension.yaml` のトップレベルに `tool_sets` を書けるようにした（#421）。形式は `lilla.yaml` の `tools.sets` と同じ（セット名 → ツール YAML の stem か `$セット名` の並び）で、`tools.sets`（`main` を含む）から `$セット名` で参照できる。拡張のセットの中から他のセットを `$` で参照してもよい。`main` へは自動で足さない。セット名の規則は `tools.sets` と同じで、`main` の定義・`tools.sets` や他の拡張のセットとの名前の衝突は起動を止める。ロード済みでないツール名・未知のセットの参照・循環は `tools.sets` と同じく起動時に検出する。`enabled: false` の拡張のセットは存在しないものとして扱う。ツールを持つ公式拡張パックの拡張（`files` / `google-calendar` / `google-drive` / `diary`）の雛形に、拡張名と同じ名前のセットを書いた。ビルトインの `notes` / `memory` はディレクトリを置かないのが標準のため雛形にはセットを書かず、`config.example/lilla.yaml` の `tools.sets` に `notes` / `memory` のセットの例を足した。`lilla_core.testing.write_extension_yaml()` に `tool_sets` 引数を足し、`use_extensions()` も `tool_sets` を読んで登録する。説明は `docs/ja/extensions.md` と `docs/ja/tools.md`
+- `Extension.config_template_dir()` を足した（#420。既定は `None`）。拡張の `extension.yaml` のひな形を置いたディレクトリを返し、利用者はそれを `${CONFIG_ROOT}/extensions/<拡張名>/` へコピーして使う。公式拡張パックの 7 つ（`notes` / `memory` / `google-oauth` / `google-calendar` / `google-drive` / `files` / `diary`）はパッケージの `config_template/` にひな形を持つ。非破壊のため `EXTENSION_API_VERSION` は変えていない。説明は `docs/ja/extensions.md` と `docs/ja/getting-started.md`
+- Discord のお知らせチャンネル `discord.info_channel_id`（任意）を足した（#405）。INFO と WARNING の知らせの送信先で、未設定なら Discord へは出さずログだけを出す（`error_channel_id` へはフォールバックしない）。INFO の知らせ用に `core/error_notify.py` の `notify_info(bot, message, *, attachment_name=None, attachment_text=None)` を足した
+- notes の LLM ツール `llm_notes_write` の書き込み（定期タスクからの呼び出しを含む）で、FrontMatter の `lilla-` で始まるキーが追加・変更・削除されたら、`notify_warning` で警告するようにした（#387。送信先は下記 #405 の変更によりお知らせチャンネル）。警告にはパス・変わったキーと前後の値・コミットのハッシュを書き、書き込みは止めない。新規作成で `lilla-` キーを持つファイルを作ったときは追加として警告する。`lilla-` 以外のキーの変更・前後で同じ値・ダッシュボードの編集 / 削除 / 復元・Git の push・`NotesStorage` からの書き込みでは警告しない。FrontMatter を読めないときと通知の失敗は WARNING ログだけ。`service.write_note()` / `notify_changes()` にキーワード引数 `source`（既定は LLM 以外）を足した。説明は `docs/ja/notes.md`
+
+### Changed
+
+- ダッシュボードの設定画面「拡張機能」の一覧で、設定する項目の無い拡張のカードから「設定する項目はありません」の行をなくし、どのカードも表示名と拡張の名前の 2 行にした（#429）。項目の無い拡張のカードは薄く表示し、クリックしても個別の設定画面へ移動しない。`#/settings/extensions/{name}` を直接開いたときの表示と `GET /api/admin/extensions` の応答は変えていない
+- ダッシュボードの設定画面で、ビルトイン拡張（`notes` / `memory`）に「Built-in」、ほかの公式拡張パックの拡張に「Official」のバッジを付けるようにした（#430。以前はどちらも「公式」）。拡張機能の一覧・拡張 1 つの設定画面の見出し・設定画面「全般」の「読み込んでいる機能」で同じバッジを出し、「読み込んでいる機能」の表示名の下の行は拡張の名前だけにした。`GET /api/admin/extensions` と `GET /api/admin/settings/general` の `kind` は、ビルトイン拡張なら `builtin` を返す（以前は `official`）
+- **BREAKING**: 拡張の読み込みを、拡張ごとの設定ディレクトリ `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` で決めるようにした（#417 で入れた `lilla.yaml` の `extension_modules` を置き換える。#420）。`extension.yaml` のトップレベルのキーは `config`（拡張の設定。`cfg.extensions.<節名>` になる）・`module`（import パス。公式拡張パックは省略でき、`lilla_core.extensions.<名前の - を _ にしたもの>` になる）・`enabled`（既定 `true`。`false` ならディレクトリの中身を見ずに読み込まない）の 3 つだけ。空のファイルはすべて既定値として扱う。`extension.yaml` の無いディレクトリ（ビルトイン拡張を除く）・未知のキー・ディレクトリ名と拡張の `name` の不一致・import の失敗・公式拡張パックでないのに `module` が無い、はいずれも場所を示すエラーで起動を止める（`extensions/` 直下のファイルと `.` で始まるディレクトリは無視する）。設定ディレクトリは `sys.path` に足さない
+- **BREAKING**: `lilla.yaml` の `extension_modules` とトップレベルの `extensions:`（拡張の設定）を廃止した（#420）。どちらかが残っていると、`extension.yaml` への移行を案内するエラーで起動を止める（互換の読み替えはしない）。廃止した環境変数 `LILLA_EXTENSIONS` も、残っていれば同じく起動を止める。拡張の設定は各拡張の `extension.yaml` の `config:` へ移す。`settings_model()` の項目を `config:` に書くと、ダッシュボードへ移すよう案内して起動を止める
+- ビルトイン拡張（ノート置き場 `notes` とメモリ `memory`）の読み込み方式を変えた（#420）。import パスの一覧 `BUILTIN_EXTENSION_MODULES` を拡張名の一覧 `BUILTIN_EXTENSIONS` に置き換え、ほかの拡張と同じく `${CONFIG_ROOT}/extensions/<拡張名>/` から読む。今までどおり常に読み込み、無効化できない。ディレクトリや `extension.yaml` が無くても既定値で動き、置いてあればほかの拡張と同じように `config:` を読む（設定の置き場所の移行は上の `extensions:` 廃止の項を参照）。ビルトインの `extension.yaml` に `enabled: false` か `module` があれば起動を止める。`memory` は `requires = ("notes",)` を宣言する。ダッシュボードの設定画面の標準機能のメニュー（`#/settings/{name}`）を無くし、notes / memory も「拡張機能」（`#/settings/extensions/{name}`）に並べる
+- `load_extensions()` が各拡張の `requires` を見てロード順を並べ替えるようにした（#417 / #420）。依存先が先に来るようにし、依存関係で前後が決まらない拡張どうしは名前の昇順にする。依存先が読み込まれていない・`enabled: false` で止めてある・`requires` が循環しているときは、関係する拡張の名前を含むエラーで起動を止める。`load_extensions()` の引数は `config_root`（省略時は `CONFIG_ROOT`）だけにした。`set_extensions()` を直接呼ぶ場合は並べ替えず、今までどおり渡した順で検証する
+- **BREAKING**: `lilla_core.testing.write_minimal_lilla_yaml()` の `extra` に `extensions` / `extension_modules` を渡すと `ValueError` にした（#420）。拡張の設定は新しい `write_extension_yaml(config_root, name, config=None, *, module=None, enabled=None)` で書き、`use_extensions()` は `config_root` の `extension.yaml` の `config` を読んで合成する
+- notes のリポジトリを新規作成するとき、OS が作る不要ファイル（`.DS_Store`・`Thumbs.db`・`desktop.ini`）を無視するルートの `.gitignore` を初期コミットとして入れるようにした（#390）。作ったばかりのリポジトリの `main` は空ではなくなり、一覧に `.gitignore` が出る。既存のリポジトリには足さないため、必要なら clone して手で追加し push する。Git の push に限り、ルートの `.gitignore` の追加・変更・削除を許すようにした（UTF-8・`max_content_chars`・NFC などのほかの検査はかかる）。`.gitattributes` などほかのルート直下のファイルと、LLM ツール・ダッシュボード・保存先 `notes` からのルートの `.gitignore` への書き込みは今までどおり拒否する。説明は `docs/ja/notes.md`
+- `notify_warning()`（notes の大量削除の通知・FrontMatter の `lilla-` キーの変更の警告など）の送信先を、エラー通知チャンネル（`discord.error_channel_id`）からお知らせチャンネル（`discord.info_channel_id`）へ変えた（#405）。ログのレベルは WARNING のまま。`info_channel_id` が未設定なら Discord へは出さないため、エラー通知チャンネルだけを設定しているホストでは、これまで Discord に届いていた WARNING が届かなくなる。引き続き受け取るには `info_channel_id` を設定すること。`notify_error()` の送信先は変えていない
+- notes の申告されたファイル（`Extension.notes_watched_paths()`）の変更の通知を、WARNING（`notify_warning`）から INFO（`notify_info`）に変えた（#405）。送信先はお知らせチャンネルで、`.patch` の添付は今までどおり。説明は `docs/ja/notes.md`
+
+### Fixed
+
+- `!toolresult` の配送で、依頼レコードの配送先チャンネル ID が整数として解釈できないとき、`ValueError` でコマンドごと失敗していたのを、WARNING を出してオーナーの DM へフォールバックするようにした（`commands/discord_util.py` の `resolve_discord_channel` が docstring どおり None を返す）。`!cleardirty` も同じく、例外ではなくチャンネルを解決できない扱いになる。
+- DeepSeek の thinking モードで、`run_conversation()` の `pre_tool_calls`（ツールの事前実行）を使う応答が HTTP 400（`reasoning_content` の送り返しを要求）になるのを直した（#321）。これに伴い LLM に届く入力の形が変わる。これまでは事前実行の呼び出しと結果を、LLM がツールを呼んだときと同じ形（assistant の `tool_calls` と `tool` のメッセージ）で会話のメッセージ列に積んでいたが、今後はシステムプロンプトの末尾に `<pre_tool_results note="…">` の中に `<tool_result name="…" arguments='…'>` を並べた節として入れる。節はそのターンのすべての LLM 呼び出し（ツールループ・打ち切り時のまとめ・`final_reply_provider` の書き直し）に付き、会話履歴には保存しない。`note` の文言は UI 文言カタログの `conversation.pre_tool_results_note`。説明は `docs/ja/extensions.md`
+- 起動時の `Extensions loaded: ...` / `Extensions disabled: ...` の INFO ログが、ログの設定より前に `load_extensions()` の中で出ていたため捨てられ、起動ログに現れていなかったのを直した（#426）。`load_extensions()` はこれらのログを出さなくなり、新しく足した `core/extension.py` の `log_loaded_extensions()` を `bot.py` が `setup_logging()` の後に呼んで出す。止めた拡張の名前は `get_disabled_extension_names()` で読める。文言とレベルは変えていない
+- 信頼しない本文をタグで囲んで LLM へ渡す 3 か所（`!toolresult` の `<external_agent_response>`・`task_channel_summary` の `<channel_transcript>`・部屋のノートの `<channel_note>`）のタグ抜け出し対策が、`</tag>` / `<tag>` の形しか無害化せず、属性付き（`</channel_note x="y">`）・`<` の直後に空白のある形（`< /channel_note>`）・`>` の無い途中までの形を見逃していたのを、テンプレートのフィルタ `strip_tag` と同じ判定で `[tag名 tag]` に置き換えるようにした。判定は `utils/prompt_tags.py` に共通化した
+- `send_to_discord`（`task_scheduled_llm` とその派生の定期タスクの通知・`diary` の清書の報告などが使う）の `target` が `channel:` のとき、チャンネルが Discord クライアントのキャッシュに無いと送信が `AttributeError` で失敗していたのを、`dm:` と同じくキャッシュに無ければ API（`fetch_channel`）へ問い合わせて解決するようにした。チャンネルが無い・権限が無いときは Discord の例外がそのまま呼び出し元へ伝わる
+
 ## [0.10.0] - 2026-12-02
 
 ### Added

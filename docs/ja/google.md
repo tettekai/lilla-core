@@ -1,8 +1,8 @@
 # Google OAuth / Calendar / Drive（公式拡張パック）
 
 コアには公式拡張パックとして、Google OAuth2・Google Calendar・Google Drive / Sheets の拡張を同梱しています。
-どれも外部の拡張と同じ `Extension` 契約だけで書かれており、`LILLA_EXTENSIONS` に
-import パスを並べたときだけ読み込まれます。並べなければ今までどおりコア単体で起動します
+どれも外部の拡張と同じ `Extension` 契約だけで書かれており、`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を
+置いたときだけ読み込まれます。置かなければ読み込まれません
 （別パッケージや extras は不要です）。
 
 | import パス | `name` | 役割 |
@@ -13,73 +13,73 @@ import パスを並べたときだけ読み込まれます。並べなければ�
 
 ## 有効化
 
-`google_oauth` を、それを `requires` する拡張より **前** に並べます（順序違反は起動時に
-落ちます。コアは並べ替えません）。
+使う拡張と `google-oauth` のディレクトリを `${CONFIG_ROOT}/extensions/` に置きます。同梱の雛形を
+コピーして編集するのが簡単です（[拡張の読み込み](extensions.md#拡張の読み込み)）。
+`google-calendar` / `google-drive` は `google-oauth` を `requires` しているため、コアが
+`google-oauth` を先にロードします（`google-oauth` が無ければ起動時に落ちます）。
+秘匿情報の `GOOGLE_CLIENT_SECRET` は今までどおり `.env` か環境変数に書きます。
 
 ```bash
-export LILLA_EXTENSIONS=google_oauth,google_calendar,google_drive
-export GOOGLE_CLIENT_SECRET=...
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+for pkg in google_oauth google_calendar google_drive; do
+  cp -r "$LILLA_CORE/extensions/$pkg/config_template" "$CONFIG_ROOT/extensions/${pkg//_/-}"
+done
 ```
 
-使わない拡張は並べなくて構いません（Drive だけなら `google_oauth,google_drive`）。
-
-公式拡張パックはモジュール名（`google_oauth` / `google_calendar` / `google_drive`）だけの短縮記法で
-指定できます。上は次と同じ意味です（フルパスの指定は今までどおり使えます）。
-
-```bash
-export LILLA_EXTENSIONS=lilla_core.extensions.google_oauth,lilla_core.extensions.google_calendar,lilla_core.extensions.google_drive
-```
-
-短縮記法が効くのは `.` を含まない名前だけです。`.` を含む書き方（第三者パックや、
-すでにフルパスで書いた公式拡張）はそのままのパスとして扱われ、公式拡張パックへの
-補完は行いません。
+使わない拡張のディレクトリは置かなくて構いません（Drive だけなら `google-oauth` と `google-drive`）。
+公式拡張パックの拡張なので、`extension.yaml` の `module` は省略できます。
 
 Calendar を使わず、自作の Google API 拡張（Tasks など）のためだけに OAuth を載せることも
-できます。その場合は `lilla_core.extensions.google_oauth` だけを並べ、自作の拡張を
-その後ろに置きます。
+できます。その場合は `google-oauth` と自作の拡張のディレクトリだけを置きます。
 
 ## 設定
 
-`lilla.yaml` の `extensions:` の下に、拡張ごとに節を分けて書きます。OAuth の項目と
-カレンダー一覧・Drive のホワイトリストは混ぜません。どの節も全項目に既定値があるため、
-省略しても起動はします（ただし `client_id` が無いと認証できず、Drive はホワイトリストが
-空だとすべて拒否します）。
+拡張ごとの `extension.yaml` の `config:` に書きます。OAuth の項目とカレンダー一覧・Drive の
+ホワイトリストは混ぜません。どの拡張も全項目に既定値があるため、`config:` を省略しても起動は
+します（ただし `client_id` が無いと認証できず、Drive はホワイトリストが空だとすべて拒否します）。
 
 ```yaml
-extensions:
-  google_oauth:
-    client_id: "xxxxxxxx.apps.googleusercontent.com"
-    # Google Cloud の「承認済みのリダイレクト URI」と一致させる。既定値は下記。
-    redirect_uri: http://localhost:8765/oauth/google-oauth/callback
-  google_calendar:
-    # 予定の取得・作成の対象。作成はここに登録したカレンダーにしか書き込まない。
-    calendars:
-      - id: primary
-        friendly_name: 個人のカレンダー
-      - id: xxxxxxxx@group.calendar.google.com
-        friendly_name: 家族
-  google_drive:
-    # アクセスを許すフォルダの ID（URL の /folders/ の後ろ）。配下すべてが対象になる。
-    read_only_folders:
-      - "1AbCdEfGhIjKlMnOpQrStUvWxYz"
-    writable_folders:
-      - "1ZyXwVuTsRqPoNmLkJiHgFeDcBa"
+# ${CONFIG_ROOT}/extensions/google-oauth/extension.yaml
+config:
+  client_id: "xxxxxxxx.apps.googleusercontent.com"
+  # Google Cloud の「承認済みのリダイレクト URI」と一致させる。既定値は下記。
+  redirect_uri: http://localhost:8765/oauth/google-oauth/callback
+```
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:
+  # 予定の取得・作成の対象。作成はここに登録したカレンダーにしか書き込まない。
+  calendars:
+    - id: primary
+      friendly_name: 個人のカレンダー
+    - id: xxxxxxxx@group.calendar.google.com
+      friendly_name: 家族
+```
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-drive/extension.yaml
+config:
+  # アクセスを許すフォルダの ID（URL の /folders/ の後ろ）。配下すべてが対象になる。
+  read_only_folders:
+    - "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+  writable_folders:
+    - "1ZyXwVuTsRqPoNmLkJiHgFeDcBa"
 ```
 
 | 設定 | 置き場所 | 内容 |
 |------|----------|------|
-| `extensions.google_oauth.client_id` | `lilla.yaml` | Google Cloud の OAuth クライアント ID |
-| `extensions.google_oauth.redirect_uri` | `lilla.yaml` | 認可コードの戻り先（既定 `http://localhost:8765/oauth/google-oauth/callback`） |
+| `client_id` | `extensions/google-oauth/extension.yaml` の `config:` | Google Cloud の OAuth クライアント ID |
+| `redirect_uri` | 同上 | 認可コードの戻り先（既定 `http://localhost:8765/oauth/google-oauth/callback`） |
 | `GOOGLE_CLIENT_SECRET` | `.env` / OS 環境変数 | クライアントシークレット（`cfg.env.google_client_secret`） |
-| `extensions.google_calendar.calendars` | `lilla.yaml` | `id` と `friendly_name` の組のリスト |
-| `extensions.google_drive.read_only_folders` | `lilla.yaml` | 読み取りだけを許すフォルダ ID のリスト（既定は空） |
-| `extensions.google_drive.writable_folders` | `lilla.yaml` | 読み取りと書き込みを許すフォルダ ID のリスト（既定は空） |
-| `extensions.google_drive.write_scope` | `lilla.yaml` | 書き込みのスコープ。`file`（既定）か `full`（[Drive / Sheets のツール](#drive--sheets-のツール)を参照） |
-| `extensions.google_drive.max_read_chars` | `lilla.yaml` | テキストの本文・Sheets の値を LLM へ返す上限の文字数（既定 `100000`。超えた分は切り詰める） |
+| `calendars` | `extensions/google-calendar/extension.yaml` の `config:` | `id` と `friendly_name` の組のリスト |
+| `read_only_folders` | `extensions/google-drive/extension.yaml` の `config:` | 読み取りだけを許すフォルダ ID のリスト（既定は空） |
+| `writable_folders` | 同上 | 読み取りと書き込みを許すフォルダ ID のリスト（既定は空） |
+| `write_scope` | 同上 | 書き込みのスコープ。`file`（既定）か `full`（[Drive / Sheets のツール](#drive--sheets-のツール)を参照） |
+| `max_read_chars` | 同上 | テキストの本文・Sheets の値を LLM へ返す上限の文字数（既定 `100000`。超えた分は切り詰める） |
 
-拡張をロードしていないのに節が残っていると、コアは払い残しとして起動時に落とします
-（`google_calendar` を外すなら `extensions.google_calendar` も、`google_drive` を外すなら
-`extensions.google_drive` も消します）。
+コードからは今までどおり `cfg.extensions.google_oauth` などで読めます。拡張を使わなくなったら、
+そのディレクトリを消します（`enabled: false` で止めてもかまいません）。
 
 タイムゾーンはコアの `ui.timezone` をそのまま使います。Calendar 拡張は独自の TZ 設定を
 持ちません。時間指定の予定を作るときの `timeZone` にもこの IANA 名が入るため、
@@ -128,7 +128,9 @@ type: llm_google_calendar_create
 ```
 
 通常会話で使うには、`lilla.yaml` の `tools.sets.main` にもこれらの stem を足します
-（[ツールセット](tools.md#ツールセットtoolssets)）。
+（[ツールセット](tools.md#ツールセットtoolssets)）。雛形（`config_template/`）の `extension.yaml` には
+2 つをまとめたセット `google-calendar` が `tool_sets` に定義されているので、`main` に
+`$google-calendar` と書くだけでも済みます（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。
 
 | ツール | 関数名 | 内容 |
 |--------|--------|------|
@@ -180,6 +182,11 @@ type: llm_google_drive_write_text
 # ${CONFIG_ROOT}/tools/llm_google_sheets_get_range.yaml
 type: llm_google_sheets_get_range
 ```
+
+通常会話で使うには、`tools.sets.main` に stem を並べるか、雛形（`config_template/`）の
+`extension.yaml` に定義されているセット `google-drive` を `$google-drive` で参照します
+（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。置かないツールがあれば、
+セットからもその stem を外してください（ロードされていないツールを含むセットは起動時に失敗します）。
 
 | ツール | 内容 |
 |--------|------|
@@ -248,7 +255,7 @@ class GoogleTasksClient(GoogleOAuthClient):
         )
 
 
-client = GoogleTasksClient.from_config()  # extensions.google_oauth と GOOGLE_CLIENT_SECRET から組み立てる
+client = GoogleTasksClient.from_config()  # google-oauth の config と GOOGLE_CLIENT_SECRET から組み立てる
 ```
 
 その拡張は `google-oauth` の節と秘匿情報を読むため、依存を申告します。

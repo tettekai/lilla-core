@@ -1,8 +1,8 @@
 """Google Calendar の設定・クライアント・LLM ツールをまとめた拡張（公式拡張パックの 1 つ）。
 
-`LILLA_EXTENSIONS` には `lilla_core.extensions.google_calendar` として、
-`lilla_core.extensions.google_oauth`（`GoogleOAuthClient` の提供元）より後に並べて
-読み込む。OAuth2 のトークン処理と `extensions.google_oauth` は `google-oauth` 拡張の
+`${CONFIG_ROOT}/extensions/google-calendar/extension.yaml` と
+`${CONFIG_ROOT}/extensions/google-oauth/extension.yaml`（`GoogleOAuthClient` の提供元）を置いて読み込む
+（コアが `requires` を見て `google-oauth` を先にロードする）。OAuth2 のトークン処理と `extensions.google_oauth` は `google-oauth` 拡張の
 担当で、この拡張が申告するのはカレンダー固有の `extensions.google_calendar`
 （取得・作成対象のカレンダー一覧。節名はコアが `name` から導く）だけになる。
 
@@ -30,14 +30,14 @@ from lilla_core.core.extension import Extension
 
 
 class CalendarEntryConfig(BaseModel):
-    """lilla.yaml の `extensions.google_calendar.calendars` の各要素（書き込み先カレンダーの申告）。"""
+    """extension.yaml の `config.calendars` の各要素（`cfg.extensions.google_calendar.calendars`）（書き込み先カレンダーの申告）。"""
 
     id: str
     friendly_name: str
 
 
 class GoogleCalendarConfig(BaseModel):
-    """lilla.yaml の `extensions.google_calendar` セクション。
+    """extension.yaml の `config`（`cfg.extensions.google_calendar`）。
 
     OAuth2 クライアントの設定（`extensions.google_oauth`）は `google_oauth` 拡張が申告するため、
     こちらは Calendar 固有の設定だけを持つ。
@@ -55,8 +55,8 @@ class GoogleCalendarExtension(Extension):
 
     #: Calendar クライアント（`client.py`）は `google-oauth` 拡張の
     #: `GoogleOAuthClient` を継承し、その `from_config()` が
-    #: `cfg.extensions.google_oauth` を読む。その拡張がロード済みで、かつ
-    #: `LILLA_EXTENSIONS` で自分より前に並んでいることをコアに検証させる
+    #: `cfg.extensions.google_oauth` を読む。コアにその拡張を先にロードさせる
+    #: （ロードされていなければ起動時に落ちる）
     #: （他の拡張の節を読む依存はコア契約上 `requires` で表す）。
     requires = ("google-oauth",)
 
@@ -67,6 +67,10 @@ class GoogleCalendarExtension(Extension):
     def config_model(self) -> type[BaseModel]:
         """カレンダー用の YAML セクションのモデルを返す（節名は `extensions.google_calendar`）。"""
         return GoogleCalendarConfig
+
+    def config_template_dir(self) -> Path:
+        """`${CONFIG_ROOT}/extensions/<拡張名>/` の雛形（このパッケージの `config_template/`）を返す。"""
+        return Path(__file__).resolve().parent / "config_template"
 
     def required_env_fields(self) -> list[str]:
         """自分では提供しないが、自分のコードが読む秘匿フィールド名を返す。

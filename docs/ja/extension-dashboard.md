@@ -54,7 +54,7 @@ SPA はタブを開いたときにこれを `import()` し、`mount(el, ctx)` �
 
 タブを持つ拡張が設定画面で編集できるもの（画面管理の設定・デフォルトのプロンプト・同梱した
 定期タスク）を持つときは、`GET /api/dashboard/nav` のその項目に `settings_hash`
-（`#/settings/extensions/{name}`。標準機能なら `#/settings/{name}`）が付き、SPA がタブの上に
+（`#/settings/extensions/{name}`）が付き、SPA がタブの上に
 「⚙ 設定」のリンクを出します。逆に設定画面からは「〈表示名〉を開く」でタブへ戻れます。
 
 ## 名前とパスの検証

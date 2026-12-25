@@ -120,7 +120,7 @@ _BUILTIN_PAGES: tuple[dict, ...] = (
         "hash": "#/admin/logs",
         "module": None,
     },
-    # 設定画面は #/settings の下にサブ画面（全般・標準機能・拡張機能）を持つ。
+    # 設定画面は #/settings の下にサブ画面（全般・拡張機能）を持つ。
     # 下の階層のハッシュはフロントが ``#/settings`` からの接頭辞で解決する。
     {
         "name": "settings",

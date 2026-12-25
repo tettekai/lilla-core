@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import types
 import typing
 from collections.abc import Awaitable, Callable
@@ -38,6 +37,8 @@ from jinja2.exceptions import TemplateSyntaxError
 from jinja2.sandbox import SandboxedEnvironment
 from pydantic import BaseModel, SecretBytes, SecretStr
 
+from lilla_core.utils.prompt_tags import TAG_NAME_RE, tag_pattern
+
 logger = logging.getLogger(__name__)
 
 #: 展開に使う環境。HTML ではないため自動エスケープはしない。
@@ -48,8 +49,6 @@ _ENV = SandboxedEnvironment(
     enable_async=True,
 )
 
-#: `strip_tag` に渡せるタグ名（英字で始まり、英数字・`_`・`-`）。
-_TAG_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
 
 def strip_tag(value: Any, name: Any) -> str:
@@ -72,11 +71,9 @@ def strip_tag(value: Any, name: Any) -> str:
     Raises:
         ValueError: `name` がタグ名の形でないとき。
     """
-    if not isinstance(name, str) or not _TAG_NAME_RE.fullmatch(name):
+    if not isinstance(name, str) or not TAG_NAME_RE.fullmatch(name):
         raise ValueError("strip_tag() takes a tag name of letters, digits, '_' and '-'")
-    pattern = re.compile(
-        r"<\s*/?\s*" + re.escape(name) + r"(?![A-Za-z0-9_-])(?:[^<>\n]*>)?", re.IGNORECASE
-    )
+    pattern = tag_pattern(name)
     text = str(value)
     count = 0
     while True:

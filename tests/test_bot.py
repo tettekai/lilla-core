@@ -1779,3 +1779,35 @@ class TestMain:
 
         with pytest.raises(RuntimeError, match="boom"):
             await discord_bot.main()
+
+
+class TestStartupLogging:
+    """起動時の拡張の読み込みログの出し方。"""
+
+    def test_logs_extensions_after_setup_logging(
+        self,
+        with_mocked_modules,
+        mock_extension: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """読み込みの結果は `load_extensions()` ではなく `setup_logging()` の後に出す。
+
+        `load_extensions()` の時点ではログの設定が済んでおらず、ログが捨てられるため。
+        """
+        calls: list[str] = []
+        mock_extension.load_extensions.side_effect = lambda: calls.append("load")
+        mock_extension.log_loaded_extensions.side_effect = lambda: calls.append("log")
+        monkeypatch.setitem(
+            sys.modules,
+            "lilla_core.core.logging_setup",
+            MagicMock(setup_logging=lambda: calls.append("setup_logging")),
+        )
+        _unload_module("lilla_core.bot")
+        _unload_module("lilla_core.bot_client")
+        _unload_module("lilla_core.handlers.approval_flow")
+        _unload_module("lilla_core.handlers.interaction_handler")
+        _unload_module("lilla_core.handlers.message_handler")
+
+        import lilla_core.bot  # noqa: F401
+
+        assert calls == ["load", "setup_logging", "log"]

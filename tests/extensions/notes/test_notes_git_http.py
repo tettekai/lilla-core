@@ -137,16 +137,20 @@ class TestCloneAndFetch:
         assert code == 0, out
         assert (work / "user" / "memo.md").read_text(encoding="utf-8") == "v2"
 
-    async def test_clone_empty_repository(self, server, git, tmp_path: Path) -> None:
+    async def test_clone_new_repository(self, server, git, tmp_path: Path) -> None:
+        """作ったばかりのリポジトリはルートの `.gitignore` だけを持つ。"""
+        from lilla_core.extensions.notes.repository import INITIAL_GITIGNORE
+
         work = await _clone(git, server, tmp_path)
         assert (work / ".git").is_dir()
+        assert (work / ".gitignore").read_text(encoding="utf-8") == INITIAL_GITIGNORE
 
 
 @requires_git
 class TestPush:
     """push の成功と拒否。"""
 
-    async def test_push_to_empty_repository(self, server, git, tmp_path: Path, notes_repo) -> None:
+    async def test_push_to_new_repository(self, server, git, tmp_path: Path, notes_repo) -> None:
         work = await _clone(git, server, tmp_path)
         await _commit(git, work, {"user/a.md": "first"})
         code, out = await git("push", "origin", "HEAD:main", cwd=work)
@@ -233,6 +237,52 @@ class TestPush:
         assert "non-fast-forward updates are not allowed" in out
         assert (await notes_repo.get("user/a.md")).content == "two"
 
+    async def test_root_gitignore_can_be_changed_deleted_and_added(
+        self, server, git, tmp_path: Path, notes_repo
+    ) -> None:
+        """ルートの `.gitignore` だけは変更・削除・追加（既存リポジトリへの手動追加）を push できる。"""
+        work = await _clone(git, server, tmp_path)
+        await _commit(git, work, {".gitignore": ".DS_Store\n*.tmp\n"})
+        code, out = await git("push", cwd=work)
+        assert code == 0, out
+        assert (await notes_repo.get(".gitignore")).content == ".DS_Store\n*.tmp\n"
+
+        await _commit(git, work, {".gitignore": None})
+        code, out = await git("push", cwd=work)
+        assert code == 0, out
+        assert await notes_repo.get(".gitignore") is None
+
+        await _commit(git, work, {".gitignore": "Thumbs.db\n"})
+        code, out = await git("push", cwd=work)
+        assert code == 0, out
+        assert (await notes_repo.get(".gitignore")).content == "Thumbs.db\n"
+
+    async def test_root_gitignore_gets_other_checks(
+        self, server, git, tmp_path: Path, notes_repo
+    ) -> None:
+        """ルートの `.gitignore` にも文字数の上限と UTF-8 の検査はかかる。"""
+        work = await _clone(git, server, tmp_path)
+        await _commit(git, work, {".gitignore": "x" * 201})
+        code, out = await git("push", cwd=work)
+        assert code != 0
+        assert "file is too large: .gitignore" in out
+
+        work = await _clone(git, server, tmp_path, "work2")
+        (work / ".gitignore").write_bytes(b"\xff\xfe\x00")
+        await _commit(git, work, {})
+        code, out = await git("push", cwd=work)
+        assert code != 0
+        assert "file is not UTF-8 text: .gitignore" in out
+
+    async def test_rejects_other_root_dotfile(self, server, git, tmp_path: Path, notes_repo) -> None:
+        """ルートの `.gitignore` 以外のドットファイルは今までどおり断る。"""
+        work = await _clone(git, server, tmp_path)
+        await _commit(git, work, {".gitattributes": "* text=auto\n"})
+        code, out = await git("push", cwd=work)
+        assert code != 0
+        assert "path is not writable: .gitattributes" in out
+        assert await notes_repo.get(".gitattributes") is None
+
     async def test_rejects_root_file(self, server, git, tmp_path: Path, notes_repo) -> None:
         await service.write_note("user/a.md", "one")
         work = await _clone(git, server, tmp_path)
@@ -318,16 +368,17 @@ class TestPush:
         assert alert.await_args.kwargs["attachment_text"].count("-1\n") == 1
 
     async def test_watched_path_change_alerts(
-        self, server, git, tmp_path: Path, alert, plain_messages, watch_paths
+        self, server, git, tmp_path: Path, alert, info_alert, plain_messages, watch_paths
     ) -> None:
-        """push でも、申告されたファイルの作成・変更を知らせる（申告外は知らせない）。"""
+        """push でも、申告されたファイルの作成・変更を INFO で知らせる（申告外は知らせない）。"""
         await service.write_note("user/seed.md", "s\n")
         watch_paths(["user/core.md"])
         work = await _clone(git, server, tmp_path)
         await _commit(git, work, {"user/core.md": "a\n", "user/other.md": "x\n"})
         code, out = await git("push", cwd=work)
         assert code == 0, out
-        messages = [c.args[1] for c in alert.await_args_list]
+        alert.assert_not_awaited()
+        messages = [c.args[1] for c in info_alert.await_args_list]
         assert len(messages) == 1
         assert messages[0].startswith("notes.alert.watched_change ")
         assert "path=user/core.md" in messages[0] and "added=1" in messages[0]

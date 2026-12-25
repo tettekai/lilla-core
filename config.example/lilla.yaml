@@ -2,6 +2,10 @@
 # 展開される）。`dir:` はディレクトリ内の .md / .txt をファイル名昇順で連結する。
 # 下はすべて既定値（未設定なら `{config_root}/prompt/<種類>` を読む）。ディレクトリや
 # ファイルが無ければ空のプロンプトとして扱い、起動は落ちない。
+# 拡張はここではなく、拡張ごとに ${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml を置いて
+# 有効にする（ビルトインの notes / memory は常に読み込み、設定を変えるときだけ置く）。`extension_modules` とトップレベルの `extensions:` は
+# 廃止したため、書くと起動時に落ちる。ひな形は各公式拡張パッケージの config_template/ にある。
+
 prompt:
   system: dir:${config_root}/prompt/system
   conversation: dir:${config_root}/prompt/conversation
@@ -11,10 +15,16 @@ prompt:
 
 discord:
   my_user_id: "XXXXXXXXX"
-  # エラー通知・承認依頼の送信先チャンネル ID（Discord のチャンネル snowflake）。
+  # 通知・承認依頼の送信先チャンネル ID（Discord のチャンネル snowflake）。
   # 名前ではなく ID で一意に指定する（同名チャンネルが他ギルドにあっても誤送信しない）。
-  # 未設定ならそれぞれスキップされる。
+  # 未設定ならそれぞれ Discord へは送らずスキップされる（ログには出る）。
+  # error_channel_id はエラー（ERROR）の送信先。
   # error_channel_id: "XXXXXXXXX"
+  # info_channel_id はお知らせ（INFO と WARNING。notes の大量削除・申告されたファイルの
+  # 変更の通知など）の送信先。未設定なら INFO / WARNING は Discord へ出さず、
+  # error_channel_id へもフォールバックしない（逆に error_channel_id が未設定でも、
+  # ERROR を info_channel_id へは送らない）。
+  # info_channel_id: "XXXXXXXXX"
   # approval_channel_id: "XXXXXXXXX"
   # 入口の作法を変えたいチャンネルの登録リスト（未設定・空なら現行どおり
   # メンションか DM のときだけ会話を始める）。`name` は設定上の別名で、
@@ -127,7 +137,20 @@ tools:
     # main:
     #   - llm_current_datetime
     #   - llm_load_skill   # LLM が自分でスキルを読み込む（docs/ja/skills.md）
+    #   - $notes
+    #   - $memory
     #   - $search
+    #   - $google-calendar   # 拡張が extensions/google-calendar/extension.yaml の tool_sets で定義したセット
+    # ビルトイン拡張（notes / memory）のツールセット。ビルトインの extensions/ 下の
+    # ディレクトリは置かなくてよいため、セットはここに書く。
+    notes:
+      - llm_notes_list
+      - llm_notes_read
+      - llm_notes_write
+      - llm_notes_search
+    memory:
+      - llm_remember_append
+      - llm_remember_get
     # search:          # main 以外のセット名は自由（半角英数字と - _ のみ）
     #   - llm_conversation_get
 
@@ -160,17 +183,3 @@ http:
   port: 8080
   # CORS を許可するオリジン。空（既定）なら CORS ヘッダーを付けない。"*" で全許可
   cors_allowed_origins: []
-
-# 拡張が申告した節は、トップレベルではなく `extensions:` の下に置く。
-# 下は公式拡張パック（LILLA_EXTENSIONS に lilla_core.extensions.google_oauth /
-# lilla_core.extensions.google_calendar を並べたとき）の例。ロードしていない拡張の節を
-# 残すと起動時に落ちるため、使わないならコメントアウトのままにする。
-# extensions:
-#   google_oauth:
-#     client_id: "xxxxxxxx.apps.googleusercontent.com"
-#     # Google Cloud の「承認済みのリダイレクト URI」と一致させる（ダッシュボードのポートに載る）。
-#     redirect_uri: http://localhost:8765/oauth/google-oauth/callback
-#   google_calendar:
-#     calendars:
-#       - id: primary
-#         friendly_name: 個人のカレンダー

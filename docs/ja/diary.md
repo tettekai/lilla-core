@@ -10,13 +10,16 @@
 
 ## 有効化
 
+`${CONFIG_ROOT}/extensions/diary/extension.yaml` を置きます（書く項目は無いので、空のファイルで
+かまいません。[拡張の読み込み](extensions.md#拡張の読み込み)）。
+
 ```bash
-export LILLA_EXTENSIONS=diary
-# フルパスでも同じ: export LILLA_EXTENSIONS=lilla_core.extensions.diary
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+cp -r "$LILLA_CORE/extensions/diary/config_template" "$CONFIG_ROOT/extensions/diary"
 ```
 
-他の拡張と並べる場合も順序の制約はありません。notes は標準機能で常に読み込まれるため、
-清書のために notes を並べる必要はありません。
+清書の保存先の [notes](notes.md) はビルトイン拡張で常に読み込まれるため、別に置くものはありません
+（清書を使わないなら、ダッシュボードの設定で保存先をオフにします）。
 
 ツール YAML とタスク YAML は拡張に同梱しているので、`${CONFIG_ROOT}/tools` に置かなくても
 次のものが読み込まれます（変えるときは `${CONFIG_ROOT}/extensions/diary/tools/` に同じ stem の
@@ -42,12 +45,16 @@ tools:
       - llm_diary_draft_set
 ```
 
+雛形（`config_template/`）の `extension.yaml` には、この 2 つをまとめたセット `diary` が `tool_sets` に
+定義されているので、`main` に `$diary` と書くだけでも済みます
+（[拡張のツールセット](extensions.md#拡張のツールセットtool_sets)）。
+
 ## 設定
 
-`lilla.yaml` の `extensions.diary` には今は項目がありません（節ごと省略できます）。設定は
+`extension.yaml` の `config:` に書く項目は今はありません（省略します）。設定は
 **観測用ダッシュボード** の右上のメニュー → **設定** → **拡張機能** → **日記** → 「設定」カードで行い、
 値は MongoDB の `extension_settings`（`diary` のドキュメント）に保存されます。下の項目を
-`lilla.yaml` の `extensions.diary` に書くと、移行先を示して起動時にエラーになります。
+`extension.yaml` の `config:` に書くと、移行先を示して起動時にエラーになります。
 
 | 項目 | 内容 |
 |------|------|
@@ -112,7 +119,7 @@ moodscore: <<moodscore>>
   - 保存済みのパスが上の規則に合わないときは、設定の読み込みが「保存値が不正」のエラーになります
     （既定へ黙って置き換えません）。
 - notes に書けるのは、ロード済みの拡張が宣言したディレクトリの下だけです。`diary` を
-  `LILLA_EXTENSIONS` から外すと、notes の書ける場所から `diary/` も消えます。
+  読み込まなくする（ディレクトリを消す・`enabled: false`）と、notes の書ける場所から `diary/` も消えます。
 - 時刻はダッシュボードの 設定画面の `tasks.task_write_diary`、送り先は
   `${CONFIG_ROOT}/extensions/diary/tools/task_write_diary.yaml`（`target` だけを書く）で変えます。
 

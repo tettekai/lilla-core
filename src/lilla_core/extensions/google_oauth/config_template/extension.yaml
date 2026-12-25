@@ -1,0 +1,7 @@
+# google-oauth 拡張の設定（${CONFIG_ROOT}/extensions/google-oauth/extension.yaml）。
+# 秘匿情報のクライアントシークレットは .env / 環境変数の GOOGLE_CLIENT_SECRET に書く。
+config:
+  # Google Cloud の OAuth クライアント ID
+  client_id: REPLACE_ME
+  # Google Cloud の「承認済みのリダイレクト URI」と同じ値（ダッシュボードの公開ルート）
+  redirect_uri: http://localhost:8765/oauth/google-oauth/callback

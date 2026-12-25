@@ -1,4 +1,4 @@
-# Memory (built-in feature)
+# Memory (official extension pack)
 
 > This page is a translation of the [Japanese original](../ja/memory.md). If the two
 > differ, the Japanese version is authoritative.
@@ -19,9 +19,13 @@ conversations and keeps it long term, organized in notes.
 
 ## Enabling
 
-Like notes, it is a **built-in feature** and is always loaded, even if it is not listed in
-`LILLA_EXTENSIONS` (if `memory` / `lilla_core.extensions.memory` is still listed in
-`LILLA_EXTENSIONS`, a WARNING is logged and the entry is skipped). Whether conversations use it is
+Like notes, memory is a built-in extension and is always loaded (it cannot be disabled). It has no
+settings to write, so you do not need to place `${CONFIG_ROOT}/extensions/memory/` (if you do, an
+empty `extension.yaml` is enough; writing `enabled: false` or `module` in it fails at startup). It has
+`requires = ("notes",)` because it writes the organized results to notes (notes is built in too, so
+the two are always both there).
+
+Whether conversations use it is
 decided by the dashboard setting `use_in_conversation` (on by default).
 
 The tool YAML and task YAML are shipped with the extension, so the following are loaded without
@@ -49,9 +53,14 @@ tools:
       - llm_notes_list
 ```
 
+If you group the two LLM tools into a set `memory` in `tools.sets`, as `config.example/lilla.yaml`
+does, you only need to write `$memory` in `main` (and `$notes` if you also use the notes tools).
+Because memory is a built-in extension that needs no directory, write the set in `lilla.yaml`, not in
+`tool_sets` of `extension.yaml`.
+
 The MongoDB collection is `remember` (`_id` is the date `YYYY-MM-DD`, and `entries` holds
-`{content, created_at}` in the order appended). `extensions.memory` in `lilla.yaml` currently has no
-keys, and the whole section can be omitted.
+`{content, created_at}` in the order appended). There are currently no keys to
+write under `config:` in `extension.yaml`, so omit it.
 
 ## Layout of `memory/` in notes
 
@@ -146,8 +155,8 @@ filled with defaults).
 notification is sent on every change (memory does not declare `core.md` with
 `Extension.notes_watched_paths()`).
 
-Changes that remove many lines at once are still reported to the error notification channel by the
-notes [notification of large deletions](notes.md#notification-of-large-deletions). To check the
+Changes that remove many lines at once are reported to the info channel
+(`discord.info_channel_id`; if unset, nothing is sent to Discord) by the notes [notification of large deletions](notes.md#notification-of-large-deletions). To check the
 contents, use "previous version" on the dashboard's "Notes" page, or clone `/notes.git` and look at
 the Git history.
 

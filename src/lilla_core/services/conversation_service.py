@@ -35,6 +35,7 @@ from lilla_core.services.tool_loop import (
     PreToolCallsResult,
     build_tool_message_content,
     call_llm_with_reselection,
+    format_pre_tool_results,
     run_pre_tool_calls,
     run_tool_loop,
 )
@@ -231,8 +232,9 @@ async def run_conversation(
         `message` またはまとめを得られなければ `conversation.tool_call_limit` の文言を返す。
     pre_tool_calls : list[dict] | None, optional
         LLM を呼ぶ前に実行するツールの並び（`{"tool": str, "args": dict}`。`args` は省略可）。
-        書かれた順に実行し、LLM が自分で呼んだときと同じ形（assistant の tool_calls と
-        tool の結果）で履歴の末尾へ積んでからツールループに入る（`tool_loop.run_pre_tool_calls`）。
+        書かれた順に実行し（`tool_loop.run_pre_tool_calls`）、各ツールの名前・引数・結果を
+        `<pre_tool_results>` の節（`tool_loop.format_pre_tool_results`）にしてシステムプロンプトの
+        末尾に足してからツールループに入る。`messages` には積まない。
         実行できるのはこの回 LLM に渡すツール（`allowed_tool_names` と `supported_client_type`
         で絞った後）だけで、使えないツール・不正な引数・実行中の例外はエラーの結果として
         LLM に渡す。往復回数の上限には数えず、会話履歴（MongoDB）にも保存しない。
@@ -410,18 +412,21 @@ async def _run_conversation(
             **resolve_kwargs,
         )
 
-    # 呼び出し元が決めたツールを先に実行し、LLM が自分で呼んだあとと同じ状態にしてから
-    # ループに入る。`messages` にだけ積み、会話履歴には保存しない。往復回数にも数えない。
-    # 実行したツール名は resolver に渡す実行済みツール名に含める
+    # 呼び出し元が決めたツールを先に実行し、結果をシステムプロンプトの末尾に節として足す。
+    # `messages` にも会話履歴にも積まず、往復回数にも数えない。この連結後のプロンプトを
+    # ツールループ・打ち切り時のまとめ・書き直しのすべてで使う。実行したツール名は
+    # resolver に渡す実行済みツール名に含める
     pre_result = PreToolCallsResult()
     if pre_tool_calls:
         pre_result = await run_pre_tool_calls(
-            messages,
             pre_tool_calls,
             tools=tools_param,
             llm_tools=llm_tools,
             context=context,
         )
+        section = format_pre_tool_results(pre_result.entries)
+        if section:
+            system_prompt = f"{system_prompt}\n\n{section}" if system_prompt else section
 
     loop_result = await run_tool_loop(
         messages,

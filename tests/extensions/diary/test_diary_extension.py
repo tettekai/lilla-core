@@ -256,16 +256,15 @@ class TestDefaultPromptRendering:
         assert not any(token in text for token in ("{{", "{%", "%}", "}}"))
 
 def _write_diary_yaml(config_root: Path, body: str) -> None:
-    """最小構成の lilla.yaml に `extensions.diary` の節を書き足す。"""
+    """最小構成の lilla.yaml と、`config` に `body` を書いた diary の `extension.yaml` を書く。"""
     write_minimal_lilla_yaml(config_root)
-    text = (config_root / "lilla.yaml").read_text(encoding="utf-8")
-    (config_root / "lilla.yaml").write_text(
-        text + "extensions:\n  diary:\n" + body, encoding="utf-8"
-    )
+    directory = config_root / "extensions" / "diary"
+    directory.mkdir(parents=True)
+    (directory / "extension.yaml").write_text("config:\n" + body, encoding="utf-8")
 
 
 class TestComposition:
-    """`extensions.diary` の合成結果と、画面管理の設定の登録。"""
+    """`cfg.extensions.diary` の合成結果と、画面管理の設定の登録。"""
 
     def test_section_may_be_omitted(self, diary_config_root: Path) -> None:
         """節を省略しても起動でき、画面管理の設定のモデルが登録される。"""
@@ -285,11 +284,9 @@ class TestComposition:
     def test_moved_items_in_yaml_fail_with_migration_target(
         self, tmp_path: Path, body: str, key: str
     ) -> None:
-        """YAML に残った template / day_rollover は、移行先（画面）を示して起動時に落とす。"""
-        from pydantic import ValidationError
-
+        """`config` に残った template / day_rollover は、移行先（画面）を示して起動時に落とす。"""
         _write_diary_yaml(tmp_path, body)
-        with pytest.raises(ValidationError, match=rf"dashboard.*extensions\.diary\.{key}"):
+        with pytest.raises(ValueError, match=rf"dashboard.*config\.{key}"):
             with use_extensions(diary.extension, config_root=tmp_path):
                 pass
 
@@ -398,6 +395,7 @@ class TestBundledToolConfigs:
         """`${CONFIG_ROOT}/extensions/diary/tools/` の差分が同梱分に重なる。"""
         tools_dir = diary_config_root / "extensions" / "diary" / "tools"
         tools_dir.mkdir(parents=True)
+        (tools_dir.parent / "extension.yaml").write_text("", encoding="utf-8")
         (tools_dir / "llm_diary_draft_get.yaml").write_text(
             "supported_client_type: task\n", encoding="utf-8"
         )

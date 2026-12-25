@@ -19,22 +19,18 @@ _PACKAGE_DIR = Path(google_calendar.__file__).resolve().parent
 
 @pytest.fixture
 def calendar_config_root(tmp_path: Path) -> Path:
-    """OAuth とカレンダーの節だけを持つ最小構成の `lilla.yaml` を書いたディレクトリ。
+    """OAuth とカレンダーの `extension.yaml` だけを持つ最小構成のディレクトリ。
 
-    この拡張のテストが、他拡張の節を含む共通 YAML に依存しないようにする。
+    この拡張のテストが、他拡張の設定を含む共通の構成に依存しないようにする。
     """
-    from lilla_core.testing import write_minimal_lilla_yaml
+    from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
-    write_minimal_lilla_yaml(
+    write_minimal_lilla_yaml(tmp_path)
+    write_extension_yaml(tmp_path, "google-oauth", {"client_id": "gc-id"})
+    write_extension_yaml(
         tmp_path,
-        extra={
-            "extensions": {
-                "google_oauth": {"client_id": "gc-id"},
-                "google_calendar": {
-                    "calendars": [{"id": "primary", "friendly_name": "メイン"}]
-                },
-            }
-        },
+        "google-calendar",
+        {"calendars": [{"id": "primary", "friendly_name": "メイン"}]},
     )
     return tmp_path
 
@@ -147,14 +143,10 @@ class TestComposition:
     def test_loads_from_the_import_paths(
         self, calendar_config_root: Path, monkeypatch, tmp_path_factory
     ) -> None:
-        """`LILLA_EXTENSIONS` に 2 つの import パスを並べれば `load_extensions()` で読める。"""
+        """2 つのディレクトリを置けば、`requires` の順に並べ替えて読める（`module` は省略）。"""
         from lilla_core.core import extension as ext_mod
         from lilla_core.testing import use_extensions
 
-        monkeypatch.setenv(
-            ext_mod.EXTENSIONS_ENV_VAR,
-            "lilla_core.extensions.google_oauth,lilla_core.extensions.google_calendar",
-        )
         from lilla_core.testing import write_minimal_lilla_yaml
 
         core_only_root = tmp_path_factory.mktemp("core_only")
@@ -165,7 +157,10 @@ class TestComposition:
             monkeypatch.setenv("CONFIG_ROOT", str(calendar_config_root))
             loaded = ext_mod.load_extensions()
 
-        assert [e.name for e in loaded] == ["notes", "memory", "google-oauth", "google-calendar"]
+        assert [e.name for e in loaded if e.name not in ("notes", "memory")] == [
+            "google-oauth",
+            "google-calendar",
+        ]
 
 
 class TestToolRoots:

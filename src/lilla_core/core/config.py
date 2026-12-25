@@ -363,7 +363,11 @@ class DiscordConfig(BaseModel):
     # 状態（未設定）のまま動き続けること自体が思想と矛盾するため、デフォルト値を
     # 持たせず起動時に fail-fast させる。
     my_user_id: str
+    # ERROR（`notify_error`）の送信先。未設定なら Discord へは送らない。
     error_channel_id: str | None = None
+    # INFO / WARNING（`notify_info` / `notify_warning`）の送信先。未設定なら Discord へは
+    # 送らず、`error_channel_id` へもフォールバックしない。
+    info_channel_id: str | None = None
     approval_channel_id: str | None = None
     # 入口の作法を変えたいチャンネルの登録リスト。未設定・空リストなら受信動作は
     # 現行のまま（メンション or DM）で、会話履歴は登録の有無によらず全チャンネル
@@ -670,7 +674,10 @@ class SchedulerConfig(BaseModel):
 
 
 class ExtensionsConfig(BaseModel):
-    """lilla.yaml の `extensions:` セクション（拡張が申告した節の置き場）。
+    """拡張が申告した節の置き場（`get_config().extensions`）。
+
+    値は `lilla.yaml` ではなく、各拡張の `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml`
+    の `config:` に書く（`core/extension.py` の `load_extensions()` が読んで合成に渡す）。
 
     コア単体ではフィールドを 1 つも持たず、`compose_config()` が拡張の
     `config_model()` の申告をこのモデルのサブクラスへ足す（キーは各拡張の `name` から
@@ -679,48 +686,10 @@ class ExtensionsConfig(BaseModel):
     名前と衝突しない。読み出しは `get_config().extensions.<節名>`（型付きなら
     `get_section()`）。
 
-    コア確定の他の節と違い、未知のキーは無視せず起動時に落とす。ロードしていない
-    拡張の節（拡張を外したあとの払い残し）を黙って残さないため。
+    未知のキー（申告していない節）は起動時に落とす。
     """
 
     model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _treat_null_as_empty(cls, data: Any) -> Any:
-        """`extensions:` だけ書いて中身が空（YAML の `null`）の場合を空の節として扱う。"""
-        return {} if data is None else data
-
-    @model_validator(mode="before")
-    @classmethod
-    def _reject_dashboard_managed_keys(cls, data: Any) -> Any:
-        """画面管理の設定（`Extension.settings_model()`）の項目が YAML に書かれていたら落とす。
-
-        1 つの項目の担当は YAML か画面のどちらか一方だけで、YAML に残った旧い値を
-        黙って捨てたり優先したりしない。移行先（ダッシュボードの Extensions 画面）を
-        示して起動時に落とす。拡張の登録内容は `core/extension.py` が持つため、
-        循環 import を避けて遅延 import する。
-        """
-        if not isinstance(data, dict):
-            return data
-        from lilla_core.core.extension import get_settings_models
-
-        found: list[str] = []
-        for ext_name, model in get_settings_models().items():
-            section = extension_section_name(ext_name)
-            values = data.get(section)
-            if not isinstance(values, dict):
-                continue
-            found.extend(
-                f"extensions.{section}.{key}" for key in values if key in model.model_fields
-            )
-        if found:
-            raise ValueError(
-                "These settings are managed in the dashboard (Extensions page, stored in "
-                "'extension_settings') and must be removed from lilla.yaml: "
-                + ", ".join(sorted(found))
-            )
-        return data
 
 
 class UiConfig(BaseModel):
@@ -980,6 +949,17 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
                 self._yaml_file,
             )
             raw = {k: v for k, v in raw.items() if k != "env"}
+        # 拡張の読み込み一覧と設定の置き場は `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml`
+        # へ移した。残っていたら黙って捨てず、移行先を示して落とす（拡張をロードしない
+        # 運用スクリプトでも同じ）。
+        from lilla_core.core.extension import (
+            REMOVED_LILLA_YAML_KEYS,
+            removed_lilla_yaml_keys_message,
+        )
+
+        removed = [key for key in REMOVED_LILLA_YAML_KEYS if key in raw]
+        if removed:
+            raise ValueError(removed_lilla_yaml_keys_message(self._yaml_file, removed))
         return raw
 
     def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
@@ -1078,7 +1058,8 @@ class AppConfig(BaseSettings):
     # import だけで落ちる。`default_factory` で AppConfig 構築時まで遅延させる。
     llm: LlmConfig = Field(default_factory=LlmConfig)
     ui: UiConfig = UiConfig()
-    # 拡張が申告した節の置き場。中身は `compose_config()` が合成する（拡張 0 個なら空）。
+    # 拡張が申告した節の置き場。値は各拡張の `extension.yaml` の `config:` で、
+    # `compose_config()` が合成する（拡張 0 個なら空）。`lilla.yaml` には書けない。
     extensions: ExtensionsConfig = Field(default_factory=ExtensionsConfig)
 
     @model_validator(mode="before")
@@ -1087,7 +1068,7 @@ class AppConfig(BaseSettings):
         """拡張が申告した節がトップレベルに書かれていたら起動時に落とす。
 
         トップレベルの未知キーは `extra="ignore"` で黙って捨てられるため、
-        `extensions:` の下へ移し忘れた節は、全フィールドに既定値があるモデルだと
+        `extension.yaml` へ移し忘れた節は、全フィールドに既定値があるモデルだと
         既定値のまま気付かれずに起動してしまう。合成済みモデル（`cls`）が持つ
         拡張の節名と突き合わせて検出する。コア確定の節と同名の拡張節は
         トップレベル側がコアのものなので対象外。
@@ -1102,8 +1083,9 @@ class AppConfig(BaseSettings):
         )
         if misplaced:
             raise ValueError(
-                "Extension config sections must be placed under 'extensions:' in lilla.yaml, "
-                f"but found at the top level: {', '.join(misplaced)}"
+                "Extension config must be written under 'config:' in "
+                "${CONFIG_ROOT}/extensions/<extension name>/extension.yaml, "
+                f"but found at the top level of lilla.yaml: {', '.join(misplaced)}"
             )
         return data
 
@@ -1221,37 +1203,15 @@ def set_config(instance: AppConfig) -> None:
     _config_instance = instance
 
 
-class _UncomposedExtensionsConfig(ExtensionsConfig):
-    """合成を経ずに組んだ設定（`_default_config()`）の `extensions:` 節。
-
-    どの拡張が載るかを知らないまま組むため、`extensions:` の下の中身は検証せずに
-    捨てる（`ExtensionsConfig` の未知キー検査は、申告を突き合わせる合成時だけ）。
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-
-class _UncomposedAppConfig(AppConfig):
-    """`load_extensions()` を経ずに `get_config()` が組む設定。
-
-    運用スクリプトなど拡張をロードしないプロセスでも、`extensions:` を書いた
-    `lilla.yaml` からコア確定の節を読めるようにする。拡張の節は読めない。
-    """
-
-    extensions: _UncomposedExtensionsConfig = Field(
-        default_factory=_UncomposedExtensionsConfig
-    )
-
-
 @lru_cache(maxsize=1)
 def _default_config() -> AppConfig:
     """`set_config()` が一度も呼ばれなかった場合、合成前の設定を組み立てて返す。
 
-    `load_extensions()` を経ていない（＝どの拡張が載るか分からない）ため、
-    `extensions:` の下の中身は検証せず空として扱う。起動時の検証（未知キーで
-    落とす）は `compose_config()` の結果にだけ掛かる。
+    `load_extensions()` を経ていない（＝どの拡張が載るか分からない）ため、拡張の節
+    （`extensions`）は空のまま。運用スクリプトなど拡張をロードしないプロセスが
+    コア確定の節を読むのに使う。
     """
-    return _UncomposedAppConfig()
+    return AppConfig()
 
 
 def get_config() -> AppConfig:
@@ -1378,6 +1338,7 @@ def _section_field(model: type[BaseModel]) -> tuple[type[BaseModel], Any]:
 def compose_config(
     config_models: dict[str, type[BaseModel]],
     env_fields: dict[str, str],
+    extension_values: dict[str, Any] | None = None,
 ) -> AppConfig:
     """拡張が申告した差分を `AppConfig` へ合成し、組み立てたインスタンスを返す。
 
@@ -1399,6 +1360,8 @@ def compose_config(
         config_models: `extensions:` 下の節名 -> セクションモデル（`load_extensions()` は
             `extension.get_config_models()` の、各拡張の `name` から導いた節名を渡す）。
         env_fields: `EnvConfig` に足すフィールド名 -> OS 環境変数名。
+        extension_values: `extensions:` 下の節名 -> 値（各拡張の `extension.yaml` の
+            `config:`）。書いていない節は含めない（既定値はモデル側）。
 
     Returns:
         合成済みモデルのインスタンス。どちらの申告も空なら素の `AppConfig`。
@@ -1420,8 +1383,12 @@ def compose_config(
     # `AppConfig` がキャッシュに残り続けるため捨てる。
     _default_config.cache_clear()
 
+    init: dict[str, Any] = {}
+    if extension_values:
+        init["extensions"] = dict(extension_values)
+
     if not config_models and not env_fields:
-        return AppConfig()
+        return AppConfig(**init)
 
     env_model: type[EnvConfig] = EnvConfig
     if env_fields:
@@ -1441,4 +1408,4 @@ def compose_config(
         field_definitions["extensions"] = _section_field(extensions_model)
 
     composed = create_model("ComposedAppConfig", __base__=AppConfig, **field_definitions)
-    return composed()
+    return composed(**init)

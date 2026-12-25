@@ -5,8 +5,8 @@
 
 The core ships the Google OAuth2, Google Calendar, and Google Drive / Sheets extensions as an
 official extension pack. All of them are written against the same `Extension` contract as any external extension,
-and they are loaded only when you list their import paths in `LILLA_EXTENSIONS`. If you do not
-list them, the core starts on its own as before (no separate package or extras needed).
+and they are loaded only when you place `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`.
+If you do not, they are not loaded (no separate package or extras needed).
 
 | Import path | `name` | Role |
 |-------------|--------|------|
@@ -16,74 +16,76 @@ list them, the core starts on its own as before (no separate package or extras n
 
 ## Enabling
 
-List `google_oauth` **before** any extension that `requires` it (a wrong order fails at
-startup; the core does not reorder).
+Place directories for `google-oauth` and the extensions you use in `${CONFIG_ROOT}/extensions/`.
+The easiest way is to copy the bundled templates and edit them
+([Loading extensions](extensions.md#loading-extensions)). `google-calendar` / `google-drive`
+`requires` `google-oauth`, so the core loads `google-oauth` first (startup fails if
+`google-oauth` is missing). The secret `GOOGLE_CLIENT_SECRET` still goes in `.env` or an
+environment variable, as before.
 
 ```bash
-export LILLA_EXTENSIONS=google_oauth,google_calendar,google_drive
-export GOOGLE_CLIENT_SECRET=...
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+for pkg in google_oauth google_calendar google_drive; do
+  cp -r "$LILLA_CORE/extensions/$pkg/config_template" "$CONFIG_ROOT/extensions/${pkg//_/-}"
+done
 ```
 
-You do not have to list extensions you do not use (for Drive only, `google_oauth,google_drive`).
-
-The official extension pack can be referenced by its short module name
-(`google_oauth` / `google_calendar` / `google_drive`) alone. The line above is equivalent to (the full
-path form still works as before):
-
-```bash
-export LILLA_EXTENSIONS=lilla_core.extensions.google_oauth,lilla_core.extensions.google_calendar,lilla_core.extensions.google_drive
-```
-
-The short form only applies to names without a `.`. Anything containing a `.` (a
-third-party pack, or a fully-qualified path to an official extension) is used as-is;
-it is never expanded into the official extension pack.
+You do not have to place directories for extensions you do not use (for Drive only, `google-oauth`
+and `google-drive`). Because these are extensions of the official extension pack, `module` can be
+omitted in `extension.yaml`.
 
 You can also load OAuth alone, without Calendar, just for your own Google API extension
-(Tasks and so on). In that case list only `lilla_core.extensions.google_oauth` and put
-your extension after it.
+(Tasks and so on). In that case place only the directories of `google-oauth` and your extension.
 
 ## Configuration
 
-Write one section per extension under `extensions:` in `lilla.yaml`. OAuth settings, the
-calendar list, and the Drive whitelist are kept apart. Every field in every section has a
-default, so the bot starts without them (but you cannot authenticate without `client_id`, and
-Drive denies everything while its whitelist is empty).
+Write the settings under `config:` in each extension's `extension.yaml`. OAuth settings, the
+calendar list, and the Drive whitelist are kept apart. Every field in every extension has a
+default, so the bot starts even if you omit `config:` (but you cannot authenticate without
+`client_id`, and Drive denies everything while its whitelist is empty).
 
 ```yaml
-extensions:
-  google_oauth:
-    client_id: "xxxxxxxx.apps.googleusercontent.com"
-    # Must match the "Authorized redirect URI" in Google Cloud. The default is below.
-    redirect_uri: http://localhost:8765/oauth/google-oauth/callback
-  google_calendar:
-    # Calendars to read and write. Events are only ever created in calendars listed here.
-    calendars:
-      - id: primary
-        friendly_name: Personal
-      - id: xxxxxxxx@group.calendar.google.com
-        friendly_name: Family
-  google_drive:
-    # IDs of the folders to allow (the part after /folders/ in the URL). Everything below them is covered.
-    read_only_folders:
-      - "1AbCdEfGhIjKlMnOpQrStUvWxYz"
-    writable_folders:
-      - "1ZyXwVuTsRqPoNmLkJiHgFeDcBa"
+# ${CONFIG_ROOT}/extensions/google-oauth/extension.yaml
+config:
+  client_id: "xxxxxxxx.apps.googleusercontent.com"
+  # Must match the "Authorized redirect URI" in Google Cloud. The default is below.
+  redirect_uri: http://localhost:8765/oauth/google-oauth/callback
+```
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:
+  # Calendars to read and write. Events are only ever created in calendars listed here.
+  calendars:
+    - id: primary
+      friendly_name: Personal
+    - id: xxxxxxxx@group.calendar.google.com
+      friendly_name: Family
+```
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-drive/extension.yaml
+config:
+  # IDs of the folders to allow (the part after /folders/ in the URL). Everything below them is covered.
+  read_only_folders:
+    - "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+  writable_folders:
+    - "1ZyXwVuTsRqPoNmLkJiHgFeDcBa"
 ```
 
 | Setting | Where | Meaning |
 |---------|-------|---------|
-| `extensions.google_oauth.client_id` | `lilla.yaml` | OAuth client ID from Google Cloud |
-| `extensions.google_oauth.redirect_uri` | `lilla.yaml` | Where the authorization code comes back (default `http://localhost:8765/oauth/google-oauth/callback`) |
+| `client_id` | `config:` in `extensions/google-oauth/extension.yaml` | OAuth client ID from Google Cloud |
+| `redirect_uri` | Same as above | Where the authorization code comes back (default `http://localhost:8765/oauth/google-oauth/callback`) |
 | `GOOGLE_CLIENT_SECRET` | `.env` / OS environment | Client secret (`cfg.env.google_client_secret`) |
-| `extensions.google_calendar.calendars` | `lilla.yaml` | A list of `id` / `friendly_name` pairs |
-| `extensions.google_drive.read_only_folders` | `lilla.yaml` | Folder IDs that may only be read (default empty) |
-| `extensions.google_drive.writable_folders` | `lilla.yaml` | Folder IDs that may be read and written (default empty) |
-| `extensions.google_drive.write_scope` | `lilla.yaml` | The scope used for writing: `file` (default) or `full` (see [Drive / Sheets tools](#drive--sheets-tools)) |
-| `extensions.google_drive.max_read_chars` | `lilla.yaml` | Maximum number of characters of file text or sheet values returned to the LLM (default `100000`; the rest is cut off) |
+| `calendars` | `config:` in `extensions/google-calendar/extension.yaml` | A list of `id` / `friendly_name` pairs |
+| `read_only_folders` | `config:` in `extensions/google-drive/extension.yaml` | Folder IDs that may only be read (default empty) |
+| `writable_folders` | Same as above | Folder IDs that may be read and written (default empty) |
+| `write_scope` | Same as above | The scope used for writing: `file` (default) or `full` (see [Drive / Sheets tools](#drive--sheets-tools)) |
+| `max_read_chars` | Same as above | Maximum number of characters of file text or sheet values returned to the LLM (default `100000`; the rest is cut off) |
 
-If a section is left behind for an extension you did not load, the core treats it as a
-leftover and fails at startup (when you drop `google_calendar`, remove
-`extensions.google_calendar` too; when you drop `google_drive`, remove `extensions.google_drive`).
+Code can still read them as `cfg.extensions.google_oauth` and so on. When you stop using an
+extension, delete its directory (stopping it with `enabled: false` is fine too).
 
 The time zone is the core's `ui.timezone`; the Calendar extension has no time zone
 setting of its own. The same IANA name is used as `timeZone` for timed events, so it
@@ -136,7 +138,10 @@ type: llm_google_calendar_create
 ```
 
 To use them in normal conversations, also add these stems to `tools.sets.main` in
-`lilla.yaml` ([Tool sets](tools.md#tool-sets-toolssets)).
+`lilla.yaml` ([Tool sets](tools.md#tool-sets-toolssets)). The `extension.yaml` in the template
+(`config_template/`) defines a set `google-calendar` in `tool_sets` that groups the two, so you
+can also just write `$google-calendar` in `main`
+([Extension tool sets](extensions.md#extension-tool-sets-tool_sets)).
 
 | Tool | Function name | What it does |
 |------|---------------|--------------|
@@ -188,6 +193,11 @@ type: llm_google_drive_write_text
 # ${CONFIG_ROOT}/tools/llm_google_sheets_get_range.yaml
 type: llm_google_sheets_get_range
 ```
+
+To use them in normal conversations, list the stems in `tools.sets.main`, or refer to the set
+`google-drive` defined in the template's (`config_template/`) `extension.yaml` as `$google-drive`
+([Extension tool sets](extensions.md#extension-tool-sets-tool_sets)). If you leave out some tool,
+remove its stem from the set too (a set containing a tool that is not loaded fails at startup).
 
 | Tool | What it does |
 |------|--------------|
@@ -258,7 +268,7 @@ class GoogleTasksClient(GoogleOAuthClient):
         )
 
 
-client = GoogleTasksClient.from_config()  # built from extensions.google_oauth and GOOGLE_CLIENT_SECRET
+client = GoogleTasksClient.from_config()  # built from google-oauth's config and GOOGLE_CLIENT_SECRET
 ```
 
 Because that extension reads the `google-oauth` section and secret, declare the

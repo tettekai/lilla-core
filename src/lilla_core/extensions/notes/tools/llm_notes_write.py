@@ -70,7 +70,9 @@ async def execute(input: dict, context: dict) -> dict:
 
     async def operation() -> dict:
         """ノートを書く。"""
-        result = await service.write_note(input.get("path"), content, mode)
+        result = await service.write_note(
+            input.get("path"), content, mode, source=service.SOURCE_LLM_TOOL
+        )
         data = {"path": result.path, "mode": mode, "created": result.created, "size": result.size}
         verb = {"create": "作成", "overwrite": "上書き", "append": "追記"}[mode]
         memory_entry = f"ノート「{result.path}」に{verb}しました（{len(content)}文字）。"

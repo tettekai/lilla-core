@@ -68,19 +68,74 @@ via `api_key_env` in `lilla.yaml`), which are read directly from the environment
 
 ## Loading extensions
 
-To start with extensions loaded, set the `LILLA_EXTENSIONS` environment variable to a
-comma-separated list of module import paths (omit it, or leave it empty, to start with
-the core alone). Modules are loaded in the order given.
+Only extensions with a `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml` are loaded
+(with none, the bot starts with just the core and the built-in extensions). The notes store
+([`notes`](notes.md)) and memory ([`memory`](memory.md)) are built-in extensions and are always
+loaded even without a directory (place one only to change their settings). For the other
+extensions of the official extension pack, you can start by copying the bundled template.
 
 ```bash
-export LILLA_EXTENSIONS=my_extension_package,another_pack
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+mkdir -p "$CONFIG_ROOT/extensions"
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
+```
+
+For your own extension, write the import path in `module`.
+
+```yaml
+# ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
+module: my_extension_package
+```
+
+```bash
 python -m lilla_core.bot
 ```
 
-See [Extension basics](extensions.md) for how to write one. The official extension
-pack (under `lilla_core.extensions`) can also be referenced by its short module name
-([Google OAuth / Google Calendar](google.md#enabling)).
-The built-in notes store ([`notes`](notes.md)) and memory ([`memory`](memory.md)) are always loaded without being written in `LILLA_EXTENSIONS`.
+The core decides the load order from each extension's `requires` (the extensions it depends on);
+those whose order is not determined by dependencies are loaded in ascending order of name. See
+[Extension basics](extensions.md#loading-extensions) for how to write `extension.yaml`.
+
+### Migrating from `extension_modules` / `extensions:`
+
+`extension_modules` (the list of extensions) and the top-level `extensions:` (extension settings)
+in `lilla.yaml` have been removed. If either is left in, startup stops with an error pointing to
+where it moved. The former environment variable `LILLA_EXTENSIONS` likewise stops startup if it
+is still set.
+
+```yaml
+# Before (lilla.yaml)
+extension_modules:
+  - google_oauth
+  - my_extension_package
+extensions:
+  google_oauth:
+    client_id: xxx
+  notes:
+    repo_path: /app/data/notes.git
+```
+
+```yaml
+# After: ${CONFIG_ROOT}/extensions/google-oauth/extension.yaml
+config:
+  client_id: xxx
+```
+
+```yaml
+# After: ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
+module: my_extension_package
+```
+
+```yaml
+# After: ${CONFIG_ROOT}/extensions/notes/extension.yaml
+config:
+  repo_path: /app/data/notes.git
+```
+
+- The directory name is the extension's `name` (`google-oauth`, not `google_oauth`)
+- `notes` and `memory` are built-in extensions and are still always loaded. Place a directory only
+  to change their settings
+- If you had overrides for bundled tools in `${CONFIG_ROOT}/extensions/<extension name>/tools/`,
+  also place an `extension.yaml` in the same directory (startup fails without it)
 
 ## Testing
 

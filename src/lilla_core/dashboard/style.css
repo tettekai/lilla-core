@@ -679,7 +679,11 @@ tr.clickable:hover { background: var(--bg-secondary); }
   padding: 10px 14px;
   text-align: left;
 }
-.settings-ext-item:hover { border-color: var(--accent); }
+button.settings-ext-item:hover { border-color: var(--accent); }
+/* カードの包み。中の button / div をそのまま一覧の flex の子として並べる */
+.settings-ext-entry { display: contents; }
+/* 設定する項目の無い拡張のカード（選べない） */
+.settings-ext-item-disabled { cursor: default; line-height: normal; opacity: 0.6; }
 .settings-ext-name { align-items: center; display: flex; font-size: 14px; gap: 8px; }
 
 @media (max-width: 640px) {

@@ -82,18 +82,18 @@ class TestFromConfig:
     ) -> None:
         """OAuth の項目は `google-oauth` から、スコープは `extensions.google_drive` から決める。"""
         from lilla_core.repository import credentials_repository
-        from lilla_core.testing import use_extensions, write_minimal_lilla_yaml
+        from lilla_core.testing import (
+            use_extensions,
+            write_extension_yaml,
+            write_minimal_lilla_yaml,
+        )
 
         monkeypatch.setattr(credentials_repository, "get_credentials_repo", lambda: _make_repo())
         monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "gc-secret")
-        write_minimal_lilla_yaml(
-            tmp_path,
-            extra={
-                "extensions": {
-                    "google_oauth": {"client_id": "gc-id"},
-                    "google_drive": {"writable_folders": ["w"], "write_scope": "full"},
-                }
-            },
+        write_minimal_lilla_yaml(tmp_path)
+        write_extension_yaml(tmp_path, "google-oauth", {"client_id": "gc-id"})
+        write_extension_yaml(
+            tmp_path, "google-drive", {"writable_folders": ["w"], "write_scope": "full"}
         )
 
         with use_extensions(

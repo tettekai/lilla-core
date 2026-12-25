@@ -25,13 +25,120 @@ class MyExtension(Extension):
 extension = MyExtension()
 ```
 
-Load the module by listing it in `LILLA_EXTENSIONS`
-([Install and run](getting-started.md#loading-extensions)).
+Load your extension by placing `${CONFIG_ROOT}/extensions/<extension name>/extension.yaml`
+([below](#loading-extensions), [Install and run](getting-started.md#loading-extensions)).
 
-Only the standard notes store ([`notes`](notes.md); `name = "notes"`) and memory
-([`memory`](memory.md); `name = "memory"`) are always loaded by the core, regardless of `LILLA_EXTENSIONS` (it is loaded before the listed extensions, so you can
-write `requires = ("notes",)` without worrying about the order). Listing it in
-`LILLA_EXTENSIONS` does not load it twice; the core logs a warning and skips it.
+## Loading extensions
+
+At startup the core looks at each directory directly under `${CONFIG_ROOT}/extensions/` and
+loads the extension. The directory name must be the same as the extension's `name`.
+
+```
+${CONFIG_ROOT}/
+  lilla.yaml
+  extensions/
+    notes/
+      extension.yaml      # may be empty (all defaults)
+    memory/
+      extension.yaml
+    my-extension/
+      extension.yaml
+      tools/              # overrides for bundled tools (optional; see Tool contracts)
+```
+
+Only these four keys may be written at the top level of `extension.yaml`.
+
+| Key | Meaning |
+|-----|---------|
+| `module` | Import path of the module to load (such as `my_package.my_extension`). Extensions of the official extension pack can omit it, in which case `lilla_core.extensions.<name with hyphens as underscores>` is loaded |
+| `enabled` | `false` means the extension is not loaded (default `true`). Its contents (`module`, `config`, `tools/`) are not looked at either |
+| `config` | This extension's settings (the fields of the `config_model()` model; see [Config composition](extension-config.md)) |
+| `tool_sets` | This extension's tool sets. The format is the same as `tools.sets` in `lilla.yaml`, and `lilla.yaml` refers to them as `$set-name` ([below](#extension-tool-sets-tool_sets)) |
+
+```yaml
+# ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
+module: my_package.my_extension
+config:
+  endpoint: http://localhost:9000
+```
+
+- Every directory directly under `extensions/` must have an `extension.yaml`; without one,
+  startup fails (the built-in extensions `notes` / `memory` are the only exception and may go
+  without). Files directly under it, and directories starting with `.`, are ignored
+- An empty `extension.yaml` (an empty file, only comments, or `{}`) is accepted as all defaults
+- Unknown keys at the top level or in `config` fail at startup, with their location
+- Startup also fails when the directory name differs from the extension's `name`, when
+  `module` cannot be imported, or when `module` is omitted but the official extension pack has
+  no extension of that name
+- The config directory is not added to `sys.path`. Write a `module` from an installed package
+  or from somewhere on `PYTHONPATH`
+- The notes store ([`notes`](notes.md)) and memory ([`memory`](memory.md)) are built-in
+  extensions: they are always loaded, even without a directory, and run with defaults. If you
+  place one, its `config:` is read like any other extension's. They cannot be disabled;
+  writing `enabled: false` or `module` in their `extension.yaml` fails at startup. `memory`
+  depends on `notes`
+
+Extensions of the official extension pack ship a template `extension.yaml` in the package (the
+directory returned by `Extension.config_template_dir()`:
+`lilla_core/extensions/<package name>/config_template/`). Copy it to
+`extensions/<extension name>/` and edit it.
+
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+mkdir -p "$CONFIG_ROOT/extensions"
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
+```
+
+If your own extension also returns a template directory from `config_template_dir()`, people
+installing it can copy it with the same steps (the core does not use it for loading).
+
+### Extension tool sets (`tool_sets`)
+
+In `tool_sets` of `extension.yaml` you can write tool sets that group the extension's tools.
+The format is the same as [`tools.sets`](tools.md#tool-sets-toolssets) in `lilla.yaml` (set
+name → a list of tool YAML stems or `$set-name`).
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:
+  calendars:
+    - id: primary
+      friendly_name: Personal
+tool_sets:
+  google-calendar:
+    - llm_google_calendar_get
+    - llm_google_calendar_create
+```
+
+To use a set, write one line, `$set-name`, in `tools.sets` in `lilla.yaml` (including `main`).
+An extension's sets are never added to `main` automatically: what the LLM sees is still decided
+in `lilla.yaml`. If you want to choose individually, you can also list the tool stems one by one.
+
+```yaml
+# lilla.yaml
+tools:
+  sets:
+    main:
+      - llm_current_datetime
+      - $google-calendar
+```
+
+- The rules for set names are the same as for `tools.sets` (ASCII letters, digits, `-` and
+  `_`). An extension cannot define the reserved name `main`
+- An extension's set can refer to sets in `tools.sets` and to other extensions' sets with `$`
+- A name that overlaps a set in `tools.sets` or in another extension fails at startup
+- Tool names that are not loaded, references to unknown sets, and cycles are detected at
+  startup, as with `tools.sets` (sets that nothing references are checked too)
+- The sets of an extension with `enabled: false` are treated as nonexistent. Referring to one
+  fails at startup as an unknown set
+- The templates of official extension pack extensions that have tools define a set with the same
+  name as the extension (`$files`, `$google-calendar`, and so on). If you do not place a tool's
+  YAML, remove that tool from the set too
+- The templates of the built-in extensions (`notes` / `memory`) define no set. Because normally
+  you do not place a directory for a built-in extension, write their sets in `tools.sets` in
+  `lilla.yaml` (`config.example/lilla.yaml` has example `notes` / `memory` sets). If `notes` is
+  in `tools.sets` and you also write `notes` in `tool_sets` of
+  `extensions/notes/extension.yaml`, the names overlap and startup fails
 
 ## Methods
 
@@ -62,7 +169,8 @@ write `requires = ("notes",)` without worrying about the order). Listing it in
 | `env_fields` | Secret fields this extension adds to `cfg.env` |
 | `required_env_fields` | `cfg.env` fields this extension reads but does not provide |
 | `required_tool_context_keys` | Tool context keys this extension's tools read but does not provide |
-| `requires` (class attribute) | Names of extensions this one depends on; they must be loaded and listed earlier in `LILLA_EXTENSIONS` ([below](#dependencies-between-extensions)) |
+| `config_template_dir` | Directory of the template for `${CONFIG_ROOT}/extensions/<extension name>/` (contains `extension.yaml`; default `None`). People installing the extension copy it ([above](#loading-extensions)) |
+| `requires` (class attribute) | Names of extensions this one depends on. The core reorders extensions so that these load first; startup fails if one is not loaded or the dependencies form a cycle ([below](#dependencies-between-extensions)) |
 | `api_version` (class attribute) | The `Extension` contract version this extension was written against. Defaults to the core's current `EXTENSION_API_VERSION`; an unsupported value fails at load ([below](#extension-contract-compatibility)) |
 
 ## Collision rules
@@ -169,15 +277,35 @@ reply = await run_conversation(
 )
 ```
 
-- They run one at a time in the written order, are stacked after the latest user message in
-  the same shape as when the LLM calls a tool itself (an assistant tool call and the tool
-  result), and then the normal tool loop starts. Call IDs are assigned from
-  `pre_tool_call_0` onward
+- They run one at a time in the written order, and the results are added to the end of the
+  system prompt as a section of the following form before the normal tool loop starts. They do
+  not imitate the shape of the LLM calling a tool itself (assistant tool call and tool result
+  messages), so that they are not affected by provider-specific requirements to send reasoning
+  fields back (such as `reasoning_content` in DeepSeek's thinking mode)
+
+  ```
+  <pre_tool_results note="Already run by the system before this reply. …">
+  <tool_result name="llm_workroom_climate" arguments='{}'>
+  (the tool's result)
+  </tool_result>
+  </pre_tool_results>
+  ```
+
+  - The `note` text is in the UI message catalog (`conversation.pre_tool_results_note`) and
+    switches with `ui.locale`
+  - The content is the same as what goes into the `tool` message when the LLM calls the tool
+  - `pre_tool_results` / `tool_result` tags in results, arguments or tool names are neutralized
+    so they cannot escape the section, and quotes in attribute values become character references
+  - The section comes after the output of `build_system_prompt` (including the recent reactions
+    section), at the very end of the system prompt. The same section is attached to every LLM
+    call: the tool loop, the summary when the loop is cut off, and the `final_reply_provider`
+    rewrite. On a turn with pre-calls, the prefix cache no longer applies to what comes after
+    the section (the conversation history)
 - Only tools handed to the LLM for that conversation (after narrowing by
   `allowed_tool_names` and `supported_client_type`) can run. There is no separate allow list
 - A tool that does not exist or is unavailable in that conversation, `args` that is not a
   dict or lacks a required argument, a malformed element, or an exception while running does
-  not raise; the error is given to the LLM as that tool's result, and the remaining
+  not raise; the error goes into the same section as that tool's result, and the remaining
   pre-calls continue
 - If you pass `tool_call_notifier`, it is notified before each run just like a normal tool
   call (depth 0)
@@ -185,17 +313,21 @@ reply = await run_conversation(
 - The names of the tools that ran are included in `called_tool_names`, which is passed to a
   resolver provider's script, from the first LLM call (tools that did not run because of an
   error are not included)
-- The calls and results are added only to the `messages` sent to the LLM and are not saved
-  to the conversation history (MongoDB)
+- The results go only into that turn's system prompt and are not saved to the conversation
+  history (MongoDB). They are not carried over to the next turn either
 - In a conversation without tools (`allowed_tool_names=[]`, during `!disable_tools`, and so
   on) they are not run; a WARNING is logged and they are ignored
 
 ## Dependencies between extensions
 
 An extension declares the extensions it depends on in the `requires` class attribute.
-The core checks at load time that every name is loaded **and listed before** the
-dependent extension in `LILLA_EXTENSIONS`; it never reorders them, because message
-hooks, `setup()` and tool roots all run in load order.
+At load time the core looks at `requires` and reorders the load order so that dependencies
+come first (message hooks, `setup()` and tool roots are processed in this order). Extensions
+whose order is not determined by dependencies are loaded in ascending order of name.
+
+If a dependency's directory does not exist (it is not loaded), if a dependency is stopped with
+`enabled: false`, or if `requires` forms a cycle, startup stops with an error naming the
+extensions involved.
 
 ```python
 class GoogleCalendarExtension(Extension):
@@ -209,13 +341,13 @@ class GoogleCalendarExtension(Extension):
         return ["google_client"]
 ```
 
-`requires` answers "is the other pack loaded, in the right order?"; the `required_*`
+`requires` answers "is the extension I depend on loaded?"; the `required_*`
 methods answer "does somebody provide the specific thing I read?". There is no generic
 `validate()` hook: run-time checks belong in `setup()`.
 
 ## Trust boundary
 
-Modules listed in `LILLA_EXTENSIONS` run as **trusted code** in the same process. This
+Modules loaded through `extension.yaml` run as **trusted code** in the same process. This
 is not a sandbox. The same applies to every directory tools are loaded from
 ([Tool contracts](tools.md#trusting-tool-directories)).
 

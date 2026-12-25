@@ -21,6 +21,11 @@ async def client(notes_repo):
 class TestNotesDashboardApi:
     """作成・閲覧・検索・削除・復元。"""
 
+    async def test_rejects_root_gitignore(self, client) -> None:
+        """ルートの `.gitignore` へは書けない（push だけの例外）。"""
+        res = await client.put("/api/notes/file", json={"path": ".gitignore", "content": "x"})
+        assert res.status == 400
+
     async def test_crud_flow(self, client) -> None:
         """作って、一覧・閲覧・上書き・直前の版・削除・復元ができる。"""
         res = await client.put("/api/notes/file", json={"path": "user/a.md", "content": "v1", "mode": "create"})
@@ -29,7 +34,7 @@ class TestNotesDashboardApi:
         assert res.status == 200
 
         res = await client.get("/api/notes/files")
-        assert [i["path"] for i in (await res.json())["items"]] == ["user/a.md"]
+        assert [i["path"] for i in (await res.json())["items"]] == [".gitignore", "user/a.md"]
 
         res = await client.get("/api/notes/file", params={"path": "user/a.md"})
         body = await res.json()

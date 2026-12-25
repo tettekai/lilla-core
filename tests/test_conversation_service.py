@@ -2071,11 +2071,13 @@ class TestPreToolCalls:
 
         async def _chat(messages, **kwargs):
             sent.append([dict(m) for m in messages])
+            self.system_prompts.append(kwargs.get("system_prompt"))
             return {
                 "content": "reply", "tool_calls": None, "finish_reason": "stop",
                 "raw_message": {"role": "assistant", "content": "reply"},
             }
 
+        self.system_prompts: list = []
         monkeypatch.setattr(_tool_loop(), "chat_to_llm_with_tools", _chat)
         return sent
 
@@ -2085,15 +2087,16 @@ class TestPreToolCalls:
             {"role": "user", "content": "[May 04 09:10] focus"},
         ]
 
-    async def test_results_are_appended_before_first_llm_call(
+    async def test_results_go_to_end_of_system_prompt(
         self, conversation_service, tools, sent_messages, history,
         mock_llm_tool_loader: MagicMock, mock_memory_manager_instance: MagicMock,
     ) -> None:
-        """書かれた順に実行し、user メッセージのあとに呼び出しと結果を積んでから LLM を呼ぶ。"""
-        mock_llm_tool_loader.execute_tool_call.side_effect = [
+        """書かれた順に実行し、結果の節をシステムプロンプトの末尾に足す。messages には積まない。"""
+        results = [
             {"success": True, "tool_name": "climate", "data": "24C"},
             {"success": True, "tool_name": "light", "data": "on"},
         ]
+        mock_llm_tool_loader.execute_tool_call.side_effect = results
 
         result = await conversation_service.run_conversation(
             tools,
@@ -2103,14 +2106,13 @@ class TestPreToolCalls:
         assert result == "reply"
         calls = mock_llm_tool_loader.execute_tool_call.await_args_list
         assert [(c.args[0], c.args[1]) for c in calls] == [("climate", {}), ("light", {"level": 3})]
-        first = sent_messages[0]
-        assert first[0]["role"] == "user"
-        assert [m["role"] for m in first[1:]] == ["assistant", "tool", "assistant", "tool"]
-        assert first[1]["tool_calls"][0]["id"] == "pre_tool_call_0"
-        assert first[1]["tool_calls"][0]["function"]["name"] == "climate"
-        assert first[2] == {"role": "tool", "tool_call_id": "pre_tool_call_0", "content": "24C"}
-        assert first[3]["tool_calls"][0]["function"]["arguments"] == '{"level": 3}'
-        assert first[4]["content"] == "on"
+        assert sent_messages[0] == [{"role": "user", "content": "[May 04 09:10] focus"}]
+        tool_loop = _tool_loop()
+        section = tool_loop.format_pre_tool_results([
+            tool_loop.PreToolCallEntry("climate", {}, results[0]),
+            tool_loop.PreToolCallEntry("light", {"level": 3}, results[1]),
+        ])
+        assert self.system_prompts[0] == f"test system prompt\n\n{section}"
         # 会話履歴へは保存しない
         mock_memory_manager_instance.add_conversation.assert_not_awaited()
 
@@ -2118,7 +2120,7 @@ class TestPreToolCalls:
         self, conversation_service, tools, sent_messages, history,
         mock_llm_tool_loader: MagicMock,
     ) -> None:
-        """この回 LLM に渡さないツールは実行せず、エラーの結果として LLM に渡す。"""
+        """この回 LLM に渡さないツールは実行せず、エラーの結果として節に入れる。"""
         result = await conversation_service.run_conversation(
             tools,
             allowed_tool_names=["climate"],
@@ -2128,7 +2130,10 @@ class TestPreToolCalls:
         assert result == "reply"
         calls = mock_llm_tool_loader.execute_tool_call.await_args_list
         assert [c.args[0] for c in calls] == ["climate"]
-        assert "この会話で使えません" in sent_messages[0][2]["content"]
+        prompt = self.system_prompts[0]
+        assert '<tool_result name="light"' in prompt
+        assert "この会話で使えません" in prompt
+        assert '<tool_result name="climate"' in prompt
 
     async def test_notifier_is_in_context(
         self, conversation_service, tools, sent_messages, history,
@@ -2191,6 +2196,7 @@ class TestPreToolCalls:
 
         mock_llm_tool_loader.execute_tool_call.assert_not_awaited()
         assert sent_messages[0] == [{"role": "user", "content": "[May 04 09:10] focus"}]
+        assert self.system_prompts[0] == "test system prompt"
 
     async def test_pre_called_tools_are_passed_to_resolver(
         self, conversation_service, tools, sent_messages, history,
@@ -2205,6 +2211,56 @@ class TestPreToolCalls:
         )
 
         assert mock_resolve.await_args_list[0].kwargs["called_tool_names"] == ("climate",)
+
+
+    async def test_section_is_used_for_summary_and_rewrite(
+        self, conversation_service, tools, history, mock_cfg: MagicMock,
+        mock_llm_tool_loader: MagicMock, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """書き直しと打ち切り時のまとめの LLM 呼び出しにも同じ節が付く。"""
+        mock_cfg.llm.providers = {
+            "first": MagicMock(final_reply_provider="main"),
+            "main": MagicMock(final_reply_provider=None),
+        }
+        conversation_service._config.llm.on_tool_call_limit = "summarize"
+        monkeypatch.setattr(
+            _tool_loop(), "get_config", lambda: conversation_service._config
+        )
+        monkeypatch.setattr(
+            conversation_service, "resolve_llm_name", AsyncMock(return_value="first")
+        )
+        final = {
+            "content": "draft", "tool_calls": None, "finish_reason": "stop",
+            "raw_message": {"role": "assistant", "content": "draft"},
+        }
+        call = [{"id": "c1", "type": "function", "function": {"name": "climate", "arguments": "{}"}}]
+        tool_response = {
+            "content": None, "tool_calls": call, "finish_reason": "tool_calls",
+            "raw_message": {"role": "assistant", "content": None, "tool_calls": call},
+        }
+        summary = dict(final, content="summary")
+        responses = iter([final])
+
+        async def _chat(messages, **kwargs):
+            if kwargs.get("tools") is None:
+                return summary
+            return next(responses, tool_response)
+
+        mock_chat = AsyncMock(side_effect=_chat)
+        monkeypatch.setattr(_tool_loop(), "chat_to_llm_with_tools", mock_chat)
+
+        reply = await conversation_service.run_conversation(
+            tools, pre_tool_calls=[{"tool": "climate"}], max_tool_call_iterations=2
+        )
+
+        assert reply == "summary"
+        used = [(c.kwargs["llm_name"], c.kwargs.get("tools") is None) for c in mock_chat.call_args_list]
+        assert used[0] == ("first", False)
+        assert used[1] == ("main", False)
+        assert used[-1] == ("main", True)
+        prompts = [c.kwargs["system_prompt"] for c in mock_chat.call_args_list]
+        assert all(p.startswith("test system prompt\n\n<pre_tool_results ") for p in prompts)
+        assert all(p.endswith("</pre_tool_results>") for p in prompts)
 
 
 # ---------------------------------------------------------------------------

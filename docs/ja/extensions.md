@@ -21,12 +21,116 @@ class MyExtension(Extension):
 extension = MyExtension()
 ```
 
-作ったモジュールは `LILLA_EXTENSIONS` に並べて読み込みます
-（[インストールと起動](getting-started.md#拡張を読み込んで起動する)）。
+作った拡張は、`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を置いて読み込みます
+（[下記](#拡張の読み込み)・[インストールと起動](getting-started.md#拡張を読み込んで起動する)）。
 
-標準機能のノート置き場（[`notes`](notes.md)。`name = "notes"`）とメモリ（[`memory`](memory.md)。
-`name = "memory"`）だけは、`LILLA_EXTENSIONS` によらずコアが常に読み込みます（並べた拡張より前に
-入るため、`requires = ("notes",)` を書いても並び順を気にしなくて済みます）。`LILLA_EXTENSIONS` に並べても二重には読み込まず、警告を出して読み飛ばします。
+## 拡張の読み込み
+
+コアは起動時に `${CONFIG_ROOT}/extensions/` 直下のディレクトリを 1 つずつ見て、拡張を
+読み込みます。ディレクトリ名は拡張の `name` と同じにします。
+
+```
+${CONFIG_ROOT}/
+  lilla.yaml
+  extensions/
+    notes/
+      extension.yaml      # 空でもよい（すべて既定値）
+    memory/
+      extension.yaml
+    my-extension/
+      extension.yaml
+      tools/              # 同梱ツールの上書き（任意。ツール契約を参照）
+```
+
+`extension.yaml` のトップレベルに書けるキーは次の 4 つだけです。
+
+| キー | 内容 |
+|------|------|
+| `module` | 読み込むモジュールの import パス（`my_package.my_extension` など）。公式拡張パックの拡張は省略でき、省略すると `lilla_core.extensions.<名前のハイフンをアンダースコアにしたもの>` を読みます |
+| `enabled` | `false` にすると読み込みません（既定 `true`）。中身（`module`・`config`・`tools/`）も見ません |
+| `config` | この拡張の設定（`config_model()` のモデルの項目。[設定の合成](extension-config.md)） |
+| `tool_sets` | この拡張のツールセット。形式は `lilla.yaml` の `tools.sets` と同じで、`lilla.yaml` から `$セット名` で参照します（[下記](#拡張のツールセットtool_sets)） |
+
+```yaml
+# ${CONFIG_ROOT}/extensions/my-extension/extension.yaml
+module: my_package.my_extension
+config:
+  endpoint: http://localhost:9000
+```
+
+- `extensions/` 直下のディレクトリは、どれも `extension.yaml` が必須です。無ければ起動時に
+  落ちます（ビルトイン拡張の `notes` / `memory` だけは例外で、無くてもかまいません）。直下のファイルと、`.` で始まるディレクトリは見ません
+- 空の `extension.yaml`（空ファイル・コメントだけ・`{}`）は、すべて既定値として受け付けます
+- トップレベルや `config` に未知のキーがあれば、場所を示して起動時に落ちます
+- ディレクトリ名と拡張の `name` が違う・`module` を import できない・`module` を省略したのに
+  公式拡張パックに同じ名前の拡張が無い、のどれも起動時に落ちます
+- 設定ディレクトリは `sys.path` に加えません。`module` は、インストール済みのパッケージか
+  `PYTHONPATH` の通った場所のものを書きます
+- ノート置き場（[`notes`](notes.md)）とメモリ（[`memory`](memory.md)）はビルトイン拡張で、
+  ディレクトリが無くても常に読み込まれ、既定値で動きます。置けばほかの拡張と同じように `config:` を
+  読みます。無効にはできず、`extension.yaml` に `enabled: false` や `module` を書くと起動時に落ちます。
+  `memory` は `notes` に依存します
+
+公式拡張パックの拡張は、パッケージに `extension.yaml` の雛形を同梱しています
+（`Extension.config_template_dir()` が返すディレクトリ。`lilla_core/extensions/<パッケージ名>/config_template/`）。
+`extensions/<拡張名>/` へコピーして編集してください。
+
+```bash
+LILLA_CORE=$(python -c "import lilla_core, pathlib; print(pathlib.Path(lilla_core.__file__).parent)")
+mkdir -p "$CONFIG_ROOT/extensions"
+cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
+```
+
+自作の拡張でも、`config_template_dir()` で雛形のディレクトリを返しておくと、導入する人が
+同じ手順でコピーできます（コアは読み込みには使いません）。
+
+### 拡張のツールセット（`tool_sets`）
+
+`extension.yaml` の `tool_sets` に、その拡張のツールをまとめたツールセットを書けます。
+形式は `lilla.yaml` の [`tools.sets`](tools.md#ツールセットtoolssets) と同じ（セット名 →
+ツール YAML の stem か `$セット名` の並び）です。
+
+```yaml
+# ${CONFIG_ROOT}/extensions/google-calendar/extension.yaml
+config:
+  calendars:
+    - id: primary
+      friendly_name: 個人のカレンダー
+tool_sets:
+  google-calendar:
+    - llm_google_calendar_get
+    - llm_google_calendar_create
+```
+
+使う側は、`lilla.yaml` の `tools.sets`（`main` を含む）に `$セット名` と 1 行書きます。
+拡張のセットが `main` へ自動で足されることはありません。LLM に何を見せるかは、これまでどおり
+`lilla.yaml` で決めます。細かく選びたいときは、ツールの stem を 1 つずつ書いてもかまいません。
+
+```yaml
+# lilla.yaml
+tools:
+  sets:
+    main:
+      - llm_current_datetime
+      - $google-calendar
+```
+
+- セット名の規則は `tools.sets` と同じ（半角英数字と `-` `_`）です。予約名の `main` は
+  拡張では定義できません
+- 拡張のセットの中から、`tools.sets` のセットや他の拡張のセットを `$` で参照できます
+- `tools.sets` や他の拡張のセットと名前が重なると、起動時に失敗します
+- ロード済みでないツール名・未知のセットの参照・循環は、`tools.sets` と同じく起動時に
+  検出します（どこからも参照されていないセットも検証します）
+- `enabled: false` の拡張のセットは存在しないものとして扱います。参照していれば、未知の
+  セットとして起動時に失敗します
+- ツールを持つ公式拡張パックの拡張は、雛形に拡張名と同じ名前のセット（`$files`・
+  `$google-calendar` など）を書いています。ツールの YAML を置かないツールは、セットからも
+  外してください
+- ビルトイン拡張（`notes` / `memory`）の雛形にはセットを書いていません。ビルトインの
+  ディレクトリは置かないのが標準なので、セットは `lilla.yaml` の `tools.sets` に書きます
+  （`config.example/lilla.yaml` に `notes` / `memory` のセットの例があります）。`tools.sets` に
+  `notes` を書いたまま `extensions/notes/extension.yaml` の `tool_sets` にも `notes` を書くと、
+  名前が重なって起動時に失敗します
 
 ## メソッド一覧
 
@@ -57,7 +161,8 @@ extension = MyExtension()
 | `env_fields` | この拡張が `cfg.env` に足す秘匿フィールド |
 | `required_env_fields` | 自分では提供しないが読む `cfg.env` のフィールド |
 | `required_tool_context_keys` | 自分では提供しないが、自分のツールが読むツール context のキー |
-| `requires`（クラス属性） | 依存する拡張の名前。ロード済みで、かつ `LILLA_EXTENSIONS` で自分より前に並んでいる必要がある（[下記](#拡張どうしの依存)） |
+| `config_template_dir` | `${CONFIG_ROOT}/extensions/<拡張名>/` の雛形のディレクトリ（`extension.yaml` を含む。既定 `None`）。導入する人がコピーして使う（[上記](#拡張の読み込み)） |
+| `requires`（クラス属性） | 依存する拡張の名前。コアがそれらを自分より先にロードするよう並べ替える。ロードされていない・循環しているときは起動時に失敗する（[下記](#拡張どうしの依存)） |
 | `api_version`（クラス属性） | この拡張が書かれた `Extension` 契約のバージョン。既定はコアの現在の `EXTENSION_API_VERSION` で、受け付けない値はロード時に失敗する（[下記](#拡張契約の互換性)） |
 
 ## 衝突ルール
@@ -161,29 +266,49 @@ reply = await run_conversation(
 )
 ```
 
-- 書かれた順に 1 件ずつ実行し、LLM が自分でツールを呼んだときと同じ形（assistant の
-  ツール呼び出しとツールの結果）で、最新の user メッセージのあとに積んでから通常の
-  ツールループに入ります。呼び出し ID は `pre_tool_call_0` から順に振ります
+- 書かれた順に 1 件ずつ実行し、結果をシステムプロンプトの末尾に次の形の節として足してから
+  通常のツールループに入ります。LLM が自分でツールを呼んだときの形（assistant のツール呼び出しと
+  ツールの結果のメッセージ）は真似しません。プロバイダーごとに異なる推論フィールド
+  （DeepSeek の thinking モードの `reasoning_content` など）の送り返しの要求に左右されないためです
+
+  ```
+  <pre_tool_results note="この応答の前にシステムが実行済み。…">
+  <tool_result name="llm_workroom_climate" arguments='{}'>
+  （ツールの結果）
+  </tool_result>
+  </pre_tool_results>
+  ```
+
+  - `note` の文言は UI 文言カタログ（`conversation.pre_tool_results_note`）にあり、`ui.locale` で切り替わります
+  - 中身は LLM がツールを呼んだときに `tool` メッセージへ入れるものと同じです
+  - 結果・引数・ツール名に `pre_tool_results` / `tool_result` のタグがあっても節から抜け出せないよう無害化し、
+    属性値の引用符は文字参照にします
+  - 節は `build_system_prompt` の出力（最近のリアクションの節を含む）より後ろ、システムプロンプト全体の末尾に置きます。
+    ツールループ・打ち切り時のまとめ・`final_reply_provider` の書き直しのどの LLM 呼び出しにも同じ節が付きます。
+    事前実行のあるターンでは、システムプロンプトのうち節より後ろ（会話履歴）の前綴キャッシュが効かなくなります
 - 実行できるのは、その会話で LLM に渡すツール（`allowed_tool_names` と
   `supported_client_type` で絞り込んだ後）だけです。専用の許可リストはありません
 - 存在しない・その会話で使えないツール、`args` が dict でない・必須の引数が無い、
   要素の形が不正、実行中の例外は、例外にせずそのツールの結果としてエラー内容を
-  LLM に渡し、後続の事前実行も続けます
+  同じ節に入れ、後続の事前実行も続けます
 - `tool_call_notifier` を渡していれば、通常のツール呼び出しと同じく実行前に
   通知します（depth は 0）
 - ツールループの往復回数の上限には数えません
 - 実行したツール名は、resolver 型のプロバイダーのスクリプトに渡す `called_tool_names` に
   最初の LLM 呼び出しから含まれます（エラーで実行しなかったものは含みません）
-- 呼び出しと結果は LLM に渡す `messages` にだけ積み、会話履歴（MongoDB）には保存しません
+- 結果はそのターンのシステムプロンプトにだけ入り、会話履歴（MongoDB）には保存しません。次のターンにも引き継ぎません
 - ツールなしの会話（`allowed_tool_names=[]`・`!disable_tools` 中など）では実行せず、
   WARNING ログを出して無視します
 
 ## 拡張どうしの依存
 
-依存する拡張は、クラス属性 `requires` に名前を並べて宣言します。コアはロード時に、
-それらが **ロード済みで、かつ `LILLA_EXTENSIONS` で自分より前に並んでいる** ことを
-検証します。メッセージフック・`setup()`・ツールルートはロード順に処理されるため、
-コアが並べ替えることはありません。
+依存する拡張は、クラス属性 `requires` に名前を並べて宣言します。コアはロード時に
+`requires` を見て、依存先が先に来るようにロード順を並べ替えます（メッセージフック・
+`setup()`・ツールルートはこの順に処理されます）。依存関係で前後が決まらない拡張どうしは、
+名前の昇順です。
+
+依存先のディレクトリが無い（ロードされていない）とき、依存先を `enabled: false` で止めているとき、
+または `requires` が循環しているときは、関係する拡張の名前を示したエラーで起動を止めます。
 
 ```python
 class GoogleCalendarExtension(Extension):
@@ -197,13 +322,13 @@ class GoogleCalendarExtension(Extension):
         return ["google_client"]
 ```
 
-`requires` は「相手のパックが正しい順でロードされているか」を、`required_*` の各メソッドは
+`requires` は「依存する拡張がロードされているか」を、`required_*` の各メソッドは
 「自分が読む具体的なものを誰かが提供しているか」を検証します。汎用の `validate()` フックは
 持たず、実行時の検査は `setup()` で行ってください。
 
 ## 信頼境界
 
-`LILLA_EXTENSIONS` に並べたモジュールは同一プロセスで動く **信頼コード** です。
+`extension.yaml` で読み込むモジュールは同一プロセスで動く **信頼コード** です。
 サンドボックスではありません。ツールを読み込むディレクトリも同じ扱いです
 （[ツール契約](tools.md#ツールを読み込むディレクトリの信頼)）。
 

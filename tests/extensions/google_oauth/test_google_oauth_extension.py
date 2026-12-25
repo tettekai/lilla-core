@@ -18,16 +18,14 @@ from lilla_core.extensions import google_oauth
 
 @pytest.fixture
 def oauth_only_config_root(tmp_path: Path) -> Path:
-    """`extensions.google_oauth` だけを持つ最小構成の `lilla.yaml` を書いたディレクトリ。
+    """google-oauth の `extension.yaml` だけを持つ最小構成のディレクトリ。
 
-    この拡張単体のテストが、他拡張の節を含む共通 YAML に依存しないようにする。
+    この拡張単体のテストが、他拡張の設定を含む共通の構成に依存しないようにする。
     """
-    from lilla_core.testing import write_minimal_lilla_yaml
+    from lilla_core.testing import write_extension_yaml, write_minimal_lilla_yaml
 
-    write_minimal_lilla_yaml(
-        tmp_path,
-        extra={"extensions": {"google_oauth": {"client_id": "gc-id"}}},
-    )
+    write_minimal_lilla_yaml(tmp_path)
+    write_extension_yaml(tmp_path, "google-oauth", {"client_id": "gc-id"})
     return tmp_path
 
 
@@ -96,7 +94,7 @@ class TestGoogleOAuthComposition:
     def test_loads_from_the_import_path(
         self, oauth_only_config_root: Path, monkeypatch, tmp_path_factory
     ) -> None:
-        """`LILLA_EXTENSIONS` に import パスを書けば `load_extensions()` で読める。"""
+        """ディレクトリを置けば `load_extensions()` で読める（`module` は省略）。"""
         from lilla_core.core import extension as ext_mod
         from lilla_core.testing import use_extensions
 
@@ -104,14 +102,13 @@ class TestGoogleOAuthComposition:
 
         core_only_root = tmp_path_factory.mktemp("core_only")
         write_minimal_lilla_yaml(core_only_root)
-        monkeypatch.setenv(ext_mod.EXTENSIONS_ENV_VAR, "lilla_core.extensions.google_oauth")
         # 登録内容と設定を元へ戻すため、拡張 0 個の `use_extensions()` の中でロードする
         # （入口の合成は拡張の節を持たない YAML で行い、ロードの直前に向け直す）。
         with use_extensions(config_root=core_only_root):
             monkeypatch.setenv("CONFIG_ROOT", str(oauth_only_config_root))
             loaded = ext_mod.load_extensions()
 
-        assert [e.name for e in loaded] == ["notes", "memory", "google-oauth"]
+        assert [e.name for e in loaded if e.name not in ("notes", "memory")] == ["google-oauth"]
 
 
 class TestGoogleOAuthLocales:

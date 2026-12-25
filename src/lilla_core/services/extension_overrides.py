@@ -19,12 +19,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lilla_core.core.extension import (
+    BUILTIN_EXTENSIONS,
     Extension,
     extension_display_name,
     get_dashboard_pages,
     get_default_prompts,
     get_extensions,
-    is_builtin_extension,
     is_official_extension,
 )
 from lilla_core.services.extension_prompt_override import (
@@ -48,12 +48,10 @@ from lilla_core.utils.datetime_utils import local_timezone
 
 logger = logging.getLogger(__name__)
 
-#: 設定画面（SPA）のハッシュ。標準機能は全般と同じ並びの `#/settings/{name}`、
-#: それ以外は「拡張機能」の下の `#/settings/extensions/{name}` に置く。
-SETTINGS_HASH = "#/settings"
+#: 設定画面（SPA）のハッシュ。拡張は「拡張機能」の下の `#/settings/extensions/{name}` に置く。
 SETTINGS_EXTENSIONS_HASH = "#/settings/extensions"
 
-#: `list_editable()` の `kind`。標準機能・公式拡張パック・それ以外（外部の拡張）。
+#: `list_editable()` の `kind`。ビルトイン拡張・それ以外の公式拡張パック・それ以外（外部の拡張）。
 KIND_BUILTIN = "builtin"
 KIND_OFFICIAL = "official"
 KIND_EXTERNAL = "external"
@@ -193,8 +191,11 @@ def _task_prompt_section(tool_name: str, info: dict, value: dict | None, default
 
 
 def extension_kind(ext: Extension) -> str:
-    """拡張の種類（`KIND_BUILTIN` / `KIND_OFFICIAL` / `KIND_EXTERNAL`）を返す。"""
-    if is_builtin_extension(ext):
+    """拡張の種類（`KIND_BUILTIN` / `KIND_OFFICIAL` / `KIND_EXTERNAL`）を返す。
+
+    ビルトイン拡張（`BUILTIN_EXTENSIONS`）は公式拡張パックにも含まれるが、`KIND_BUILTIN` を優先する。
+    """
+    if ext.name in BUILTIN_EXTENSIONS:
         return KIND_BUILTIN
     if is_official_extension(ext):
         return KIND_OFFICIAL
@@ -203,16 +204,14 @@ def extension_kind(ext: Extension) -> str:
 
 def settings_hash_of(ext: Extension) -> str:
     """設定画面でその拡張を開くハッシュを返す。"""
-    if is_builtin_extension(ext):
-        return f"{SETTINGS_HASH}/{ext.name}"
     return f"{SETTINGS_EXTENSIONS_HASH}/{ext.name}"
 
 
 def list_editable(tools: dict) -> list[dict]:
     """ロード済みの拡張を、設定画面に出す情報と編集できるかの目印つきでロード順に返す。
 
-    編集する項目が無い拡張も含めて全件を返す（設定画面の一覧はすべての拡張を並べ、
-    項目が無いものは「設定する項目はありません」と出すため）。
+    編集する項目が無い拡張も含めて全件を返す（設定画面の一覧は読み込んでいる拡張を
+    すべて並べ、項目が無いものは選べないカードとして出すため）。
 
     Args:
         tools: ツールのレジストリ。

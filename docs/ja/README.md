@@ -37,12 +37,12 @@ lilla-core の利用者向けドキュメントの目次です。日本語版が
 - [Google OAuth / Calendar / Drive（公式拡張パック）](google.md) — `lilla_core.extensions` の同梱拡張
 - [ローカルのファイル読み書き（公式拡張パック）](files.md) — `lilla_core.extensions.files`
 - [日記（公式拡張パック）](diary.md) — `lilla_core.extensions.diary`
-- [ノート置き場（標準機能）](notes.md) — 常に有効な `notes`（`lilla_core.extensions.notes`）
-- [メモリ（標準機能）](memory.md) — 常に有効な `memory`（`lilla_core.extensions.memory`）。remember と夜間の整理、`memory/core.md`
+- [ノート置き場（公式拡張パック）](notes.md) — `lilla_core.extensions.notes`
+- [メモリ（公式拡張パック）](memory.md) — `lilla_core.extensions.memory`。remember と夜間の整理、`memory/core.md`
 
 ## 拡張
 
-- [拡張の基本](extensions.md) — メソッド表、衝突ルール、ロケールカタログ、依存、互換性
+- [拡張の基本](extensions.md) — 読み込み（`extension.yaml`）、メソッド表、衝突ルール、ロケールカタログ、依存、互換性
 - [コマンドの実装と、Discord 以外からの実行](commands.md) — `CommandContext` と `dispatch_command`
 - [設定の合成](extension-config.md) — `config_model()` / `env_fields()` / `get_section()`
 - [拡張のデフォルトプロンプトと上書き](extension-prompt.md) — `default_prompt()` と `extension_overrides`

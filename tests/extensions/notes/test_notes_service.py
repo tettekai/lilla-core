@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -103,7 +105,9 @@ class TestListAndExists:
             await service.write_note(path, "x", "create")
 
         top = await service.list_entries("")
-        assert [(e.path, e.type) for e in top] == [("journal", "dir"), ("user", "dir")]
+        assert [(e.path, e.type) for e in top] == [
+            (".gitignore", "file"), ("journal", "dir"), ("user", "dir"),
+        ]
         user = await service.list_entries("user")
         assert [(e.path, e.type) for e in user] == [
             ("user/a.md", "file"), ("user/b.md", "file"),
@@ -116,9 +120,9 @@ class TestListAndExists:
         assert journal[0].modified_time is not None
         assert journal[1].size == 1
 
-    async def test_list_empty_top(self, notes_repo) -> None:
-        """最上位は空でも成功する。"""
-        assert await service.list_entries("") == []
+    async def test_list_new_top(self, notes_repo) -> None:
+        """作ったばかりのリポジトリの最上位はルートの `.gitignore` だけ。"""
+        assert [(e.path, e.type) for e in await service.list_entries("")] == [(".gitignore", "file")]
 
     async def test_list_missing_or_file(self, notes_repo) -> None:
         """無いディレクトリは不在、ファイルはパスの誤り。"""
@@ -140,7 +144,9 @@ class TestListAndExists:
         """すべてのファイルをパス順に返す。"""
         for path in ("user/b/c.md", "user/a.md"):
             await service.write_note(path, "x", "create")
-        assert [e.path for e in await service.list_all()] == ["user/a.md", "user/b/c.md"]
+        assert [e.path for e in await service.list_all()] == [
+            ".gitignore", "user/a.md", "user/b/c.md",
+        ]
 
 
 class TestSearch:
@@ -206,13 +212,19 @@ class TestDeleteAndRestore:
 class TestWritableTopLevel:
     """ルート直下と許可されていないトップレベルへの書き込みの拒否。"""
 
-    @pytest.mark.parametrize("path", ["a.md", "other/a.md", "Journal/a.md", "journal", "user"])
+    @pytest.mark.parametrize(
+        "path",
+        ["a.md", ".gitignore", ".gitattributes", "other/a.md", "Journal/a.md", "journal", "user"],
+    )
     async def test_rejects_outside_allowed_dirs(self, notes_repo, path) -> None:
-        """ルート直下のファイル・許可リスト外のトップレベルへは、どの mode でも書けない。"""
+        """ルート直下のファイル（`.gitignore` を含む）・許可リスト外のトップレベルへは、どの mode でも書けない。"""
+        from lilla_core.extensions.notes.repository import INITIAL_GITIGNORE
+
         for mode in ("create", "overwrite", "append"):
             with pytest.raises(FileStoragePathError, match="user/、journal/"):
                 await service.write_note(path, "x", mode)
-        assert await service.list_entries("") == []
+        assert [e.path for e in await service.list_entries("")] == [".gitignore"]
+        assert (await service.read_note(".gitignore")).content == INITIAL_GITIGNORE
 
     @pytest.mark.parametrize("path", ["journal/2026-11-08.md", "user/a.md", "user/x/y/z.md"])
     async def test_allows_allowed_dirs(self, notes_repo, path) -> None:
@@ -226,7 +238,7 @@ class TestWritableTopLevel:
         """ルート直下の既存ファイルは読め、一覧・検索に出て、削除できるが、上書き・復元はできない。"""
         await notes_repo.commit({"old.md": "legacy"}, "create: old.md")
         assert (await service.read_note("old.md")).content == "legacy"
-        assert [e.path for e in await service.list_entries("")] == ["old.md"]
+        assert [e.path for e in await service.list_entries("")] == [".gitignore", "old.md"]
         assert [m.path for m in (await service.search("", "legacy"))[0]] == ["old.md"]
         with pytest.raises(FileStoragePathError):
             await service.write_note("old.md", "new", "overwrite")
@@ -286,7 +298,7 @@ class TestNotesStorage:
         assert (result.path, result.created) == ("journal/2026-11-08.md", True)
         assert await storage.read("journal/2026-11-08.md") == "本文"
         entries = await storage.list("")
-        assert [(e.path, e.type) for e in entries] == [("journal", "dir")]
+        assert [(e.path, e.type) for e in entries] == [(".gitignore", "file"), ("journal", "dir")]
         assert await storage.exists("journal/2026-11-08.md") is True
 
     async def test_errors_are_file_storage_errors(self, notes_repo) -> None:
@@ -296,6 +308,8 @@ class TestNotesStorage:
             await storage.read("../x")
         with pytest.raises(FileStorageNotFoundError):
             await storage.read("none.md")
+        with pytest.raises(FileStoragePathError):
+            await storage.write(".gitignore", "x", mode="overwrite")
 
 
 class TestLargeDeletionAlert:
@@ -387,6 +401,25 @@ class TestWatchedChangeAlert:
             lambda key, **params: " ".join([key, *(f"{k}={v}" for k, v in sorted(params.items()))]),
         )
 
+    @pytest.fixture
+    def alert(self, info_alert: AsyncMock) -> AsyncMock:
+        """このクラスでは、申告したファイルの変更の通知先（`notify_info`）を `alert` として見る。"""
+        return info_alert
+
+    async def test_uses_notify_info_not_notify_warning(
+        self, notes_repo, info_alert, watch_paths, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """申告したファイルの変更は `notify_info` で知らせ、`notify_warning` は使わない。"""
+        from lilla_core.core import error_notify
+
+        warning = AsyncMock()
+        monkeypatch.setattr(error_notify, "notify_warning", warning)
+        watch_paths(["user/core.md"])
+        await service.write_note("user/core.md", "a\n", "create")
+
+        assert len(self._watched_messages(info_alert)) == 1
+        warning.assert_not_awaited()
+
     def _watched_messages(self, alert) -> list[str]:
         """送られた通知のうち、申告したファイルの変更の通知の本文を返す。"""
         return [
@@ -453,6 +486,136 @@ class TestWatchedChangeAlert:
         alert.side_effect = RuntimeError("discord down")
         await service.write_note("user/core.md", "a\n", "create")
         assert (await service.read_note("user/core.md")).content == "a\n"
+
+
+class TestFrontMatterChangeAlert:
+    """LLM ツールの書き込みで FrontMatter の `lilla-` キーが変わったときの警告。"""
+
+    @pytest.fixture(autouse=True)
+    def plain_messages(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """文言はキーと引数をそのまま並べた形にする（カタログの中身に依らず確かめるため）。"""
+        from lilla_core.ui import messages
+
+        monkeypatch.setattr(
+            messages,
+            "t",
+            lambda key, **params: " ".join([key, *(f"{k}={v}" for k, v in sorted(params.items()))]),
+        )
+
+    def _messages(self, alert) -> list[str]:
+        """送られた通知のうち、FrontMatter の変更の警告の本文を返す。"""
+        return [
+            c.args[1] for c in alert.await_args_list
+            if c.args[1].startswith("notes.alert.front_matter_change ")
+        ]
+
+    @staticmethod
+    def _note(front_matter: str, body: str = "body\n") -> str:
+        """FrontMatter つきのノートの本文を作る。"""
+        return f"---\n{front_matter}---\n{body}"
+
+    async def _llm_write(self, path: str, content: str, mode: str = "overwrite"):
+        """LLM ツールとして書く。"""
+        return await service.write_note(path, content, mode, source=service.SOURCE_LLM_TOOL)
+
+    async def test_added_changed_removed(self, notes_repo, alert) -> None:
+        """追加・変更・削除をキーの名前順に、前後の値とコミットを添えて 1 通で警告する。"""
+        await service.write_note(
+            "user/a.md", self._note("lilla-a: 1\nlilla-b: x\ntitle: t\n"), "create"
+        )
+        await self._llm_write("user/a.md", self._note("lilla-a: 2\nlilla-c: [1, 2]\ntitle: t\n"))
+
+        messages = self._messages(alert)
+        assert len(messages) == 1
+        lines = messages[0].split("\n")
+        assert lines[0].startswith("notes.alert.front_matter_change ")
+        assert "path=user/a.md" in lines[0] and "commit=" in lines[0]
+        commit = lines[0].split("commit=")[1].split(" ")[0]
+        assert len(commit) == 40
+        assert lines[1:] == [
+            "notes.alert.front_matter_changed after=2 before=1 name=lilla-a",
+            'notes.alert.front_matter_removed before="x" name=lilla-b',
+            "notes.alert.front_matter_added after=[1, 2] name=lilla-c",
+        ]
+        assert (await service.read_note("user/a.md")).content.startswith("---\nlilla-a: 2\n")
+
+    async def test_create_and_append_are_added(self, notes_repo, alert) -> None:
+        """新規作成（create / append で作った場合も）で `lilla-` キーがあれば追加として警告する。"""
+        await self._llm_write("user/a.md", self._note("lilla-x: 5\n"), "create")
+        await self._llm_write("user/b.md", self._note("lilla-y: on\n"), "append")
+        messages = self._messages(alert)
+        assert len(messages) == 2
+        assert "notes.alert.front_matter_added after=5 name=lilla-x" in messages[0]
+        assert "path=user/b.md" in messages[1]
+
+    async def test_non_lilla_keys_and_same_values_are_not_alerted(self, notes_repo, alert) -> None:
+        """`lilla-` 以外のキーだけの変更・値が同じ・本文だけの変更・FrontMatter なしは警告しない。"""
+        await self._llm_write("user/a.md", self._note("lilla-a: 1\ntitle: t\n"), "create")
+        alert.reset_mock()
+        await self._llm_write("user/a.md", self._note("title: u\nlilla-a: 1\n"))
+        await self._llm_write("user/a.md", self._note("title: u\nlilla-a: 1\n", "other\n"))
+        await self._llm_write("user/b.md", "plain\n", "create")
+        await self._llm_write("user/c.md", self._note("title: t\n"), "create")
+        assert self._messages(alert) == []
+
+    async def test_other_sources_are_not_alerted(self, notes_repo, alert) -> None:
+        """ダッシュボード・`NotesStorage` などの書き込み（既定の source）・削除・復元では警告しない。"""
+        await service.write_note("user/a.md", self._note("lilla-a: 1\n"), "create")
+        await service.write_note("user/a.md", self._note("lilla-a: 2\n"), "overwrite")
+        await NotesStorage().write("user/b.md", self._note("lilla-b: 1\n"), "create")
+        await service.restore_previous_version("user/a.md")
+        await service.delete_note("user/a.md")
+        assert self._messages(alert) == []
+
+    async def test_parse_failure_only_logs(self, notes_repo, alert, caplog) -> None:
+        """FrontMatter を読めなければ WARNING ログだけで、書き込みは成功させる。"""
+        with caplog.at_level(logging.WARNING):
+            result = await self._llm_write("user/a.md", self._note("lilla-a: [\n"), "create")
+            await self._llm_write("user/b.md", self._note("- lilla-a\n"), "create")
+        assert result.created is True
+        assert "Failed to parse note front matter" in caplog.text
+        assert "front matter is not a mapping" in caplog.text
+        assert self._messages(alert) == []
+
+    async def test_alert_failure_does_not_fail_write(self, notes_repo, alert, caplog) -> None:
+        """通知に失敗しても書き込みは成功させる。"""
+        alert.side_effect = RuntimeError("discord down")
+        with caplog.at_level(logging.WARNING):
+            await self._llm_write("user/a.md", self._note("lilla-a: 1\n"), "create")
+        assert (await service.read_note("user/a.md")).content.startswith("---\nlilla-a: 1")
+        assert "Failed to send front matter change alert" in caplog.text
+
+    async def test_deletion_is_removed(self, alert) -> None:
+        """LLM 由来の削除（将来のツール）なら、消えたキーを削除として警告する。"""
+        await service.alert_front_matter_changes(
+            [("user/a.md", self._note("lilla-a: 1\n"), "")], "c" * 40
+        )
+        message = alert.await_args.args[1]
+        assert "notes.alert.front_matter_removed before=1 name=lilla-a" in message
+
+    def test_long_values_and_backticks(self) -> None:
+        """長い値は切り詰め、バッククォートは置き換える。"""
+        lines = service.front_matter_change_lines({}, {"lilla-a": "`" + "x" * 500})
+        assert "`" not in lines[0].split("after=")[1]
+        assert "…" in lines[0]
+
+
+class TestFrontMatterAlertCatalog:
+    """FrontMatter の変更の警告の文言が ja / en のカタログにあること。"""
+
+    @pytest.mark.parametrize("locale", ["ja", "en"])
+    def test_keys_exist(self, locale: str) -> None:
+        """どのキーもカタログにあり、引数が埋まる。"""
+        import yaml
+
+        from lilla_core.extensions import notes
+
+        path = Path(notes.__file__).parent / "locales" / f"{locale}.yaml"
+        alert = yaml.safe_load(path.read_text(encoding="utf-8"))["notes"]["alert"]
+        params = {"path": "user/a.md", "commit": "c", "name": "lilla-a", "before": "1", "after": "2"}
+        for key in ("front_matter_change", "front_matter_added",
+                    "front_matter_changed", "front_matter_removed"):
+            assert "{" not in alert[key].format(**params)
 
 
 class TestDiffStats:

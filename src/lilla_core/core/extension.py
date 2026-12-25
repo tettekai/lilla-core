@@ -1,16 +1,14 @@
 """拡張（`Extension`）の基底クラスと、そのロード・参照 API。
 
-コア（`lilla_core`）は拡張モジュールを直接 import せず、環境変数
-`LILLA_EXTENSIONS`（カンマ区切りの import パス）が指すモジュールを
-`load_extensions()` で読み込む。各モジュールは `Extension` のインスタンスを
-`extension` 属性として 1 つだけ export する。未設定・空なら 0 個で、
-コア単体起動になる。`.` を含まない項目（例: `google_oauth`）はそのまま
-import できなければ公式拡張パック（`lilla_core.extensions.google_oauth`）を
-補ってもう一度だけ試す短縮名記法にも対応する（`_import_extension_module()`）。
-
-`BUILTIN_EXTENSION_MODULES` に挙げた拡張（ノート置き場 `notes` とメモリ `memory`）は標準機能で、
-`LILLA_EXTENSIONS` に並べなくても `load_extensions()` が常に先頭へ読み込む。
-`LILLA_EXTENSIONS` に残っていたら、二重登録にせず警告して読み飛ばす。
+コア（`lilla_core`）は拡張モジュールを直接 import せず、`${CONFIG_ROOT}/extensions/`
+直下の拡張ごとのディレクトリ（`<拡張名>/extension.yaml`）を `load_extensions()` が
+見て読み込む。`extension.yaml` の `module` が import パスで、省略すると公式拡張パックの
+`lilla_core.extensions.<ディレクトリ名のハイフンをアンダースコアにしたもの>` を使う。
+各モジュールは `Extension` のインスタンスを `extension` 属性として 1 つだけ export する。
+ビルトイン拡張（`BUILTIN_EXTENSIONS`）だけは例外で、ディレクトリが無くても常に読み込む。
+ディレクトリが 1 つも無ければ、コアとビルトイン拡張だけで起動する。
+以前の環境変数 `LILLA_EXTENSIONS` と、`lilla.yaml` の `extension_modules` /
+トップレベルの `extensions:` は廃止し、残っていたら起動時に落とす。
 
 `Extension` は Adapter 型で、全メソッドに「何もしない」デフォルトがある。
 拡張は使うものだけをオーバーライドする。
@@ -23,8 +21,9 @@ import できなければ公式拡張パック（`lilla_core.extensions.google_o
 重複は衝突とみなさず、拡張側が優先される。
 
 拡張どうしの依存は宣言的に書く。`requires` に依存する拡張の `name` を並べると、
-その拡張がロード済みで、かつ `LILLA_EXTENSIONS` 上で自分より前に並んでいることを
-ロード時に検証する（自動並べ替えはしない）。他の拡張が提供する秘匿フィールド・
+`load_extensions()` が依存先を先にロードするよう並べ替える（依存関係で前後が
+決まらない拡張どうしは名前の昇順）。依存先がロードされていない・循環している
+場合はロード時に落とす。他の拡張が提供する秘匿フィールド・
 ツール実行 context キーを読むだけなら、`required_env_fields()` /
 `required_tool_context_keys()` で「誰かが提供していること」を検証させる（他の拡張の
 YAML セクションを読む依存は `requires` で表す）。汎用の `validate()` フックは持たず、
@@ -32,13 +31,14 @@ YAML セクションを読む依存は `requires` で表す）。汎用の `vali
 
 設定の差分は `config_model()` / `env_fields()` で申告する。`load_extensions()`
 が全拡張の申告をマージし、`core/config.py` の `compose_config()` で 1 つの
-`AppConfig` へ組んでプロセスの設定に据える。1 拡張が足す YAML セクションは
+`AppConfig` へ組んでプロセスの設定に据える。値は各拡張の `extension.yaml` の
+`config:` に書く。1 拡張が足す YAML セクションは
 `config_model()` が返すモデル 1 つだけで、節名は申告させず `name` から導く
 （ハイフンをアンダースコアに置き換えたもの。`google-oauth` → `extensions.google_oauth`）。
 節はコア確定のトップレベル節とは別の `extensions:` の下に置かれ
 （`get_config().extensions.<節名>`）、コアが後から節を確定しても衝突しない。ホストが `AppConfig` のサブクラスを
 書いて import 副作用で `set_config()` する仕組みは使わない（呼んでも合成結果で
-上書きされる）。そのため `LILLA_EXTENSIONS` の並び順は設定の合成に影響しない。
+上書きされる）。そのためロード順は設定の合成に影響しない。
 
 観測用ダッシュボードへの差し込みは `dashboard_*()` の 4 メソッドで申告する。
 経路の識別子は `name` ただ 1 つで、ハッシュ・API 接頭辞・公開コールバック・
@@ -52,7 +52,7 @@ YAML セクションを読む依存は `requires` で表す）。汎用の `vali
 （Bearer）で、パスに接頭辞の制約は無い。コアのルートや他の拡張と同じメソッド・
 パスを申告したらロード時に落とす。
 
-`LILLA_EXTENSIONS` に並べたモジュールは同一プロセスで動く **信頼コード**
+`extension.yaml` で読み込むモジュールは同一プロセスで動く **信頼コード**
 であり、サンドボックスではない。
 """
 from __future__ import annotations
@@ -63,6 +63,7 @@ import logging
 import os
 import re
 import unicodedata
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -76,22 +77,39 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: 拡張モジュールの import パスを並べる環境変数名（カンマ区切り）。
-EXTENSIONS_ENV_VAR = "LILLA_EXTENSIONS"
+#: 拡張ごとのディレクトリを置く `${CONFIG_ROOT}` 直下のディレクトリ名。
+EXTENSIONS_DIR = "extensions"
 
-#: `LILLA_EXTENSIONS` によらず `load_extensions()` が常に読み込む標準機能のモジュール。
-#: 実装は公式拡張パックと同じ `Extension` 契約で書かれており、コア本体はモジュールを
-#: 直接 import せず、ここに挙げた import パスを文字列で読む。
-BUILTIN_EXTENSION_MODULES: tuple[str, ...] = (
-    "lilla_core.extensions.notes",
-    "lilla_core.extensions.memory",
-)
+#: 拡張ごとのディレクトリに置く設定ファイル名。
+EXTENSION_YAML = "extension.yaml"
+
+#: `extension.yaml` のトップレベルに書けるキー。
+EXTENSION_YAML_KEYS = frozenset({"config", "module", "enabled", "tool_sets"})
+
+#: `tools.sets` の予約名。拡張の `tool_sets` では定義できない。
+RESERVED_TOOL_SET_NAME = "main"
+
+#: ビルトイン拡張（公式拡張パックのうち、常に読み込み無効化できないもの）の名前。
+#: `${CONFIG_ROOT}/extensions/<名前>/` や `extension.yaml` が無くても既定値で読み込み、
+#: 置いてあればほかの拡張と同じように `config` を読む。`extension.yaml` に `module` か
+#: `enabled: false` を書くと起動時に落とす。
+BUILTIN_EXTENSIONS = ("notes", "memory")
+
+#: 廃止した `lilla.yaml` のトップレベルのキー。残っていたら起動時に落とす。
+REMOVED_LILLA_YAML_KEYS = ("extension_modules", "extensions")
+
+#: 廃止した環境変数名。OS 環境変数か `.env` に残っていたら `load_extensions()` が落とす。
+_REMOVED_EXTENSIONS_ENV_VAR = "LILLA_EXTENSIONS"
+
+#: 拡張の事前読み込みで `.env` を探す場所と、`CONFIG_ROOT` の既定値。
+#: `core/config.py`（`AppConfig.model_config.env_file` / `EnvConfig.config_root`）と揃える。
+_DOTENV_FILE = ".env"
+_DEFAULT_CONFIG_ROOT = "/app/config"
 
 #: 各拡張モジュールが `Extension` インスタンスを export する属性名。
 EXTENSION_ATTR = "extension"
 
-#: `LILLA_EXTENSIONS` の短縮名（`.` を含まないモジュール名）を解決するときに補う接頭辞。
-#: 公式拡張パック（`src/lilla_core/extensions/`）だけが対象で、第三者パックには適用しない。
+#: `extension.yaml` の `module` を省略したときに補う接頭辞（公式拡張パック）。
 _OFFICIAL_EXTENSION_PACKAGE_PREFIX = "lilla_core.extensions."
 
 #: このコアが提供する `Extension` 契約のバージョン。契約を破壊的に変えたとき
@@ -443,9 +461,9 @@ class Extension:
     #: 拡張はロード時に fail-fast する（古い契約のまま動いて起動後に壊れるのを防ぐ）。
     api_version: int = EXTENSION_API_VERSION
 
-    #: 依存する拡張の `name` のタプル。ここに並べた拡張がロードされていない、または
-    #: `LILLA_EXTENSIONS` 上で自分より後ろに並んでいる場合はロード時に fail-fast する。
-    #: コアは順序を並べ替えないため、利用者が正しい順に並べる。
+    #: 依存する拡張の `name` のタプル。`load_extensions()` はここに並べた拡張を自分より
+    #: 先にロードするよう並べ替える。ロードされていない、または循環している場合は
+    #: ロード時に fail-fast する。
     requires: tuple[str, ...] = ()
 
     def display_name(self) -> str | None:
@@ -548,6 +566,15 @@ class Extension:
         """
         return []
 
+    def config_template_dir(self) -> Path | None:
+        """この拡張の設定テンプレートのディレクトリを返す（無ければ `None`）。
+
+        中身は `${CONFIG_ROOT}/extensions/<拡張名>/` の雛形で、`extension.yaml` と、
+        必要なら `tools/` の雛形を含める。導入する人がこのディレクトリをコピーして
+        編集する。コアはこのメソッドを読み込みには使わない。
+        """
+        return None
+
     def command_packages(self) -> list[str]:
         """`load_all_commands()` が追加で走査するパッケージの import パスを返す。"""
         return []
@@ -638,7 +665,7 @@ class Extension:
 
         notes は書き込み（LLM ツール・ダッシュボード・`/notes.git` への push など、どの経路でも）で
         コミットするたびに、ロード済みのすべての拡張のこのメソッドを await し、返ったパスの
-        ファイルが変わっていれば差分を `notify_warning`（エラー通知チャンネル）で知らせる。
+        ファイルが変わっていれば差分を `notify_info`（INFO ログとお知らせチャンネル）で知らせる。
         通知の本文と添付は notes が組み立てる。
 
         パスは notes の論理パス（`memory/core.md` のような `/` 区切りの相対パス。ディレクトリは
@@ -729,6 +756,12 @@ class Extension:
 _extensions: list[Extension] = []
 _config_models: dict[str, Any] = {}
 _settings_models: dict[str, Any] = {}
+#: 拡張が `extension.yaml` の `tool_sets` で定義したツールセット（拡張名 → セット名 → 要素）。
+#: `set_extensions()` で空に戻し、`load_extensions()` が `set_extension_tool_sets()` で据える。
+_extension_tool_sets: dict[str, dict[str, list[str]]] = {}
+#: `extension.yaml` の `enabled: false` で止めた拡張の名前（`log_loaded_extensions()` 用）。
+#: `set_extensions()` で空に戻し、`load_extensions()` が据える。
+_disabled_extension_names: set[str] = set()
 _env_fields: dict[str, str] = {}
 _tool_context_providers: dict[str, ContextValueProvider] = {}
 _result_deliveries: dict[str, DeliveryFn] = {}
@@ -1091,15 +1124,8 @@ def extension_display_name(ext: Extension) -> str:
     return value if value is not None else ext.name
 
 
-def is_builtin_extension(ext: Extension) -> bool:
-    """標準機能（`BUILTIN_EXTENSION_MODULES` のモジュールが定義した拡張）かを返す。"""
-    return type(ext).__module__ in BUILTIN_EXTENSION_MODULES
-
-
 def is_official_extension(ext: Extension) -> bool:
-    """公式拡張パック（`lilla_core.extensions.` の下。標準機能は除く）の拡張かを返す。"""
-    if is_builtin_extension(ext):
-        return False
+    """公式拡張パック（`lilla_core.extensions.` の下）の拡張かを返す。"""
     return type(ext).__module__.startswith(_OFFICIAL_EXTENSION_PACKAGE_PREFIX)
 
 
@@ -1128,12 +1154,29 @@ def _validate_required(
                 )
 
 
+def _requires_of(ext: Extension) -> tuple[str, ...]:
+    """拡張の `requires` を検証して返す。
+
+    Raises:
+        ValueError: `requires` が文字列のタプル / リストでない場合。
+    """
+    requires = getattr(ext, "requires", ())
+    if not isinstance(requires, (tuple, list)) or not all(
+        isinstance(name, str) for name in requires
+    ):
+        raise ValueError(
+            f"Extension '{ext.name}' must define 'requires' as a tuple of "
+            f"extension names, got {requires!r}"
+        )
+    return tuple(requires)
+
+
 def _validate_requires(extensions: list[Extension]) -> None:
     """`requires` が指す拡張がロード済みで、かつ自分より前に並んでいることを検証する。
 
-    コアは順序を並べ替えない。`on_message` の連鎖・`setup()` の await 順・
-    `tool_roots()` の探索順は「ロード順」に依存するため、依存先が先に来るよう
-    利用者が `LILLA_EXTENSIONS` を並べる。
+    `on_message` の連鎖・`setup()` の await 順・`tool_roots()` の探索順は「ロード順」に
+    依存する。`load_extensions()` は `_sort_by_requires()` で並べ替えてから登録するため
+    ここは必ず通る。`set_extensions()` を直接呼ぶ場合（テストなど）は渡した順のまま検証する。
 
     Args:
         extensions: ロード順に並んだ拡張のリスト。
@@ -1144,25 +1187,96 @@ def _validate_requires(extensions: list[Extension]) -> None:
     """
     position = {ext.name: index for index, ext in enumerate(extensions)}
     for index, ext in enumerate(extensions):
-        requires = getattr(ext, "requires", ())
-        if not isinstance(requires, (tuple, list)) or not all(
-            isinstance(name, str) for name in requires
-        ):
-            raise ValueError(
-                f"Extension '{ext.name}' must define 'requires' as a tuple of "
-                f"extension names, got {requires!r}"
-            )
-        for name in requires:
+        for name in _requires_of(ext):
             if name not in position:
                 raise ValueError(
                     f"Extension '{ext.name}' requires extension '{name}', "
-                    f"but it is not listed in {EXTENSIONS_ENV_VAR}"
+                    "but it is not loaded"
                 )
             if position[name] >= index:
                 raise ValueError(
                     f"Extension '{ext.name}' requires extension '{name}', "
-                    f"which must be listed before it in {EXTENSIONS_ENV_VAR}"
+                    "which must be loaded before it"
                 )
+
+
+def _sort_by_requires(
+    extensions: list[Extension], disabled: frozenset[str] = frozenset()
+) -> list[Extension]:
+    """`requires` を見て、依存先が先に来るよう `extensions` を並べ替える。
+
+    トポロジカルソートで、依存関係で前後が決まらない拡張どうしは名前の昇順にする
+    （まだ置いていない拡張のうち、依存先がすべて置き済みのものから名前の最も小さい
+    ものを順に取る）。ディレクトリの列挙順には依らない。
+
+    `Extension` 以外の要素が混じっていたら並べ替えずにそのまま返す（型の検査と
+    エラーは `set_extensions()` に任せる）。
+
+    Args:
+        extensions: 読み込んだ拡張。
+        disabled: `enabled: false` で止めている拡張の名前（エラーメッセージ用）。
+
+    Returns:
+        並べ替えた `extensions`。
+
+    Raises:
+        ValueError: `requires` の形が不正な場合、依存先が読み込まれていない場合
+            （ディレクトリが無い・`enabled: false`）、または `requires` が循環している
+            場合（どれも関係する拡張名を含む）。
+    """
+    if not all(isinstance(ext, Extension) for ext in extensions):
+        return list(extensions)
+
+    known = {ext.name for ext in extensions}
+    requires = {id(ext): _requires_of(ext) for ext in extensions}
+    for ext in sorted(extensions, key=lambda e: e.name):
+        for name in requires[id(ext)]:
+            if name in known:
+                continue
+            if name in disabled:
+                raise ValueError(
+                    f"Extension '{ext.name}' requires extension '{name}', but '{name}' is "
+                    f"disabled ('enabled: false' in {EXTENSIONS_DIR}/{name}/{EXTENSION_YAML})"
+                )
+            raise ValueError(
+                f"Extension '{ext.name}' requires extension '{name}', but it is not loaded. "
+                f"Add ${{CONFIG_ROOT}}/{EXTENSIONS_DIR}/{name}/{EXTENSION_YAML}"
+            )
+
+    placed: set[str] = set()
+    pending = sorted(extensions, key=lambda e: e.name)
+    ordered: list[Extension] = []
+    while pending:
+        ready = next(
+            (ext for ext in pending if all(name in placed for name in requires[id(ext)])),
+            None,
+        )
+        if ready is None:
+            raise ValueError(
+                f"Extension 'requires' has a cycle: {_describe_cycle(pending, requires)}"
+            )
+        pending.remove(ready)
+        ordered.append(ready)
+        placed.add(ready.name)
+    return ordered
+
+
+def _describe_cycle(
+    pending: list[Extension], requires: dict[int, tuple[str, ...]]
+) -> str:
+    """置けずに残った拡張から循環を 1 つたどり、`a -> b -> a` の形で返す。
+
+    残った拡張はどれも未配置の依存先を持つため、先頭から「未配置の最初の依存先」を
+    たどれば必ずどこかで同じ拡張に戻る。
+    """
+    by_name = {ext.name: ext for ext in pending}
+    path: list[str] = []
+    current = pending[0]
+    while current.name not in path:
+        path.append(current.name)
+        current = next(by_name[name] for name in requires[id(current)] if name in by_name)
+    cycle = path[path.index(current.name):]
+    return " -> ".join([*cycle, current.name])
 
 
 def _validate_dashboard_routes(
@@ -1219,7 +1333,7 @@ def _collect_dashboard(
     """全拡張のダッシュボード申告を集め、経路を導出して検証する。
 
     経路の導出規則はコアだけが持ち、ホストは戻り値を読むだけにする。並び順は
-    ロード順（`LILLA_EXTENSIONS` の並び）。
+    ロード順（`load_extensions()` が `requires` で並べ替えた順）。
 
     Args:
         extensions: ロード順に並んだ拡張のリスト。
@@ -1570,6 +1684,11 @@ def set_extensions(extensions: list[Extension]) -> None:
     _file_storages.update(file_storages)
     _notes_directories.clear()
     _notes_directories.update(notes_directories)
+    # ツールセットは `extension.yaml` 由来で、登録した拡張の組に結び付く。登録し直したら
+    # 前の組のセットを残さない（`load_extensions()` が改めて据える）。
+    _extension_tool_sets.clear()
+    # 止めた拡張の名前も `extension.yaml` 由来で、同じく `load_extensions()` が改めて据える。
+    _disabled_extension_names.clear()
 
     _clear_message_catalog_cache()
 
@@ -1612,14 +1731,6 @@ def reset_extensions() -> None:
     set_extensions([])
 
 
-def _names_builtin_module(module_path: str) -> bool:
-    """`LILLA_EXTENSIONS` の 1 項目が標準機能のモジュールを指すか（短縮名も含む）を返す。"""
-    candidates = {module_path}
-    if "." not in module_path:
-        candidates.add(f"{_OFFICIAL_EXTENSION_PACKAGE_PREFIX}{module_path}")
-    return any(path in BUILTIN_EXTENSION_MODULES for path in candidates)
-
-
 def _extension_of(module: ModuleType, module_path: str) -> Any:
     """モジュールが export する `extension` 属性を返す（無ければ `AttributeError`）。
 
@@ -1633,111 +1744,595 @@ def _extension_of(module: ModuleType, module_path: str) -> Any:
     return getattr(module, EXTENSION_ATTR)
 
 
-def _import_extension_module(module_path: str) -> ModuleType:
-    """`LILLA_EXTENSIONS` の 1 項目を、公式拡張パックの短縮名にも対応して import する。
+@dataclass(frozen=True)
+class ExtensionYaml:
+    """`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` 1 つ分の中身。
 
-    次の順で解決する。
+    Attributes:
+        name: ディレクトリ名（＝拡張の `name`）。
+        path: `extension.yaml` のパス。
+        module: `module` に書いた import パス（省略なら `None`）。
+        enabled: `enabled`（省略なら `True`）。
+        config: `config` に書いた値（省略・`null` なら `None`）。
+        tool_sets: `tool_sets` に書いた値（省略・`null` なら `None`。検証は
+            `parse_extension_tool_sets()` が行う）。
+        keys: `extension.yaml` に書かれていたトップレベルのキー（ファイルが無ければ空）。
+    """
 
-    1. `module_path` をそのまま import する
-    2. `.` を含まず、かつ 1. が `module_path` 自身の不在による `ModuleNotFoundError`
-       のときだけ、`lilla_core.extensions.` を補ってもう一度 import する
-    3. どちらも無ければ 1. の `ModuleNotFoundError` をそのまま送出する
+    name: str
+    path: Path
+    module: str | None
+    enabled: bool
+    config: Any
+    keys: frozenset[str] = frozenset()
+    tool_sets: Any = None
 
-    `.` を含むパス（第三者パックや、すでにフルパスで書いた公式拡張）は 2. を行わない。
-    また、`module_path` は見つかったがその内部の import が別の名前で失敗した場合
-    （初期化失敗）は 1. の例外の `name` が `module_path` と一致しないため 2. へは
-    進まず、その場で失敗する（公式パックへのフォールバックは「短縮名そのものが
-    見つからない」場合に限る）。
+    @property
+    def module_path(self) -> str:
+        """読み込む import パス（`module` を省略したら公式拡張パックのパス）。"""
+        if self.module is not None:
+            return self.module
+        return f"{_OFFICIAL_EXTENSION_PACKAGE_PREFIX}{self.name.replace('-', '_')}"
+
+
+def extensions_dir(config_root: Path) -> Path:
+    """拡張ごとのディレクトリを置く `${CONFIG_ROOT}/extensions` を返す。"""
+    return Path(config_root) / EXTENSIONS_DIR
+
+
+def read_extension_yaml(directory: Path) -> ExtensionYaml:
+    """拡張のディレクトリから `extension.yaml` を読んで検証する。
+
+    空のファイル（中身が無い・コメントだけ・`{}` だけ）はすべて既定値として受け付ける。
 
     Args:
-        module_path: `LILLA_EXTENSIONS` に書かれた import パス 1 件。
+        directory: `${CONFIG_ROOT}/extensions/<拡張名>` のディレクトリ。
 
     Returns:
-        import できたモジュール。
+        読み込んだ内容。
 
     Raises:
-        ModuleNotFoundError: 短縮名の解決も含めて import できなかった場合。
+        ValueError: `extension.yaml` が無い・YAML として読めない・辞書でない・
+            未知のキーがある・`module` / `enabled` の型が違う場合。
     """
+    import yaml
+
+    path = directory / EXTENSION_YAML
+    if not path.is_file():
+        if directory.name in BUILTIN_EXTENSIONS:
+            return _builtin_default_entry(directory)
+        raise ValueError(
+            f"Extension directory {directory} has no {EXTENSION_YAML}. Every directory under "
+            f"${{CONFIG_ROOT}}/{EXTENSIONS_DIR}/ must have one (copy the extension's config "
+            f"template, or create an empty {EXTENSION_YAML}), or remove the directory"
+        )
     try:
-        return importlib.import_module(module_path)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path}: invalid YAML: {exc}") from exc
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: the top level must be a mapping, got {type(data).__name__}")
+    unknown = sorted(str(key) for key in data if key not in EXTENSION_YAML_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{path}: unknown top-level key(s): {', '.join(unknown)} "
+            f"(allowed: {', '.join(sorted(EXTENSION_YAML_KEYS))})"
+        )
+    module = data.get("module")
+    if module is not None and (not isinstance(module, str) or not module.strip()):
+        raise ValueError(f"{path}: 'module' must be a non-empty string, got {module!r}")
+    enabled = data.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"{path}: 'enabled' must be true or false, got {enabled!r}")
+    return ExtensionYaml(
+        name=directory.name,
+        path=path,
+        module=module.strip() if isinstance(module, str) else None,
+        enabled=enabled,
+        config=data.get("config"),
+        keys=frozenset(str(key) for key in data),
+        tool_sets=data.get("tool_sets"),
+    )
+
+
+def _builtin_default_entry(directory: Path) -> ExtensionYaml:
+    """`extension.yaml` を置いていないビルトイン拡張の既定の内容を返す。"""
+    return ExtensionYaml(
+        name=directory.name,
+        path=directory / EXTENSION_YAML,
+        module=None,
+        enabled=True,
+        config=None,
+    )
+
+
+def _with_builtin_extensions(config_root: Path, entries: list[ExtensionYaml]) -> list[ExtensionYaml]:
+    """走査した `extension.yaml` にビルトイン拡張を足し、ビルトインの書き方を検証する。
+
+    ディレクトリを置いていないビルトイン拡張は既定値で足す。ビルトイン拡張は
+    無効化できず、モジュールも差し替えられないため、`extension.yaml` に `module` か
+    `enabled: false` があれば落とす。
+
+    Raises:
+        ValueError: ビルトイン拡張の `extension.yaml` に `module` か `enabled: false` がある場合。
+    """
+    found = {entry.name for entry in entries}
+    for entry in entries:
+        if entry.name not in BUILTIN_EXTENSIONS:
+            continue
+        if "module" in entry.keys:
+            raise ValueError(
+                f"{entry.path}: '{entry.name}' is a built-in extension and its module "
+                "cannot be changed. Remove 'module'"
+            )
+        if not entry.enabled:
+            raise ValueError(
+                f"{entry.path}: '{entry.name}' is a built-in extension and cannot be "
+                "disabled. Remove 'enabled: false'"
+            )
+    root = extensions_dir(config_root)
+    missing = [
+        _builtin_default_entry(root / name) for name in BUILTIN_EXTENSIONS if name not in found
+    ]
+    return sorted([*entries, *missing], key=lambda entry: entry.name)
+
+
+def scan_extension_dirs(config_root: Path) -> list[ExtensionYaml]:
+    """`${CONFIG_ROOT}/extensions/` 直下のディレクトリをすべて読み、名前順に返す。
+
+    直下のファイルと、`.` で始まるディレクトリ（`.git` など）は見ない。
+    `extensions/` 自体が無ければ空のリストを返す。
+
+    Raises:
+        ValueError: `extension.yaml` を持たないディレクトリがある場合など
+            （`read_extension_yaml()` を参照）。
+    """
+    root = extensions_dir(config_root)
+    if not root.is_dir():
+        return []
+    return [
+        read_extension_yaml(child)
+        for child in sorted(root.iterdir(), key=lambda p: p.name)
+        if child.is_dir() and not child.name.startswith(".")
+    ]
+
+
+def _import_extension(entry: ExtensionYaml) -> Any:
+    """`extension.yaml` 1 つ分の拡張モジュールを import し、`extension` を返す。
+
+    Raises:
+        ValueError: `module` を省略したのに公式拡張パックに同じ名前の拡張が無い場合、
+            または読み込んだ拡張の `name` がディレクトリ名と違う場合。
+        ImportError: `module` を import できない場合。
+        AttributeError: モジュールが `extension` 属性を持たない場合。
+    """
+    module_path = entry.module_path
+    try:
+        module = importlib.import_module(module_path)
     except ModuleNotFoundError as exc:
-        if "." in module_path or exc.name != module_path:
-            raise
-        return importlib.import_module(
-            f"{_OFFICIAL_EXTENSION_PACKAGE_PREFIX}{module_path}"
+        if entry.module is None and exc.name == module_path:
+            raise ValueError(
+                f"{entry.path}: '{entry.name}' is not an official extension "
+                f"({module_path} was not found). Set 'module' to the import path "
+                "of the extension module"
+            ) from exc
+        raise
+    ext = _extension_of(module, module_path)
+    actual = getattr(ext, "name", None)
+    if isinstance(ext, Extension) and actual != entry.name:
+        raise ValueError(
+            f"{entry.path}: the directory name '{entry.name}' must match the extension "
+            f"name, but '{module_path}' defines '{actual}'. Rename the directory to "
+            f"{EXTENSIONS_DIR}/{actual}/"
+        )
+    return ext
+
+
+def _model_class_of(annotation: Any) -> list[type[BaseModel]]:
+    """型注釈の中に現れる pydantic モデル（`X` / `X | None` / `list[X]` など）を返す。"""
+    from typing import get_args
+
+    from pydantic import BaseModel
+
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    found: list[type[BaseModel]] = []
+    for arg in get_args(annotation):
+        found.extend(_model_class_of(arg))
+    return found
+
+
+def _unknown_config_keys(model: type[BaseModel], data: Any, location: str) -> list[str]:
+    """`config` の値のうち、モデルに無いキーの場所（`config.a.b` の形）を集める。
+
+    入れ子のモデル・モデルのリスト / 辞書の値もたどる。型の検査は pydantic に任せ、
+    ここではキーの有無だけを見る（モデル側の `extra` の設定によらず未知キーを拾うため）。
+    """
+    if not isinstance(data, dict):
+        return []
+    fields = model.model_fields
+    names: dict[str, Any] = {}
+    for field_name, field in fields.items():
+        names[field_name] = field
+        if field.alias:
+            names[field.alias] = field
+    found: list[str] = []
+    for key, value in data.items():
+        here = f"{location}.{key}"
+        field = names.get(key)
+        if field is None:
+            found.append(here)
+            continue
+        for sub in _model_class_of(field.annotation):
+            if isinstance(value, dict):
+                found.extend(_unknown_config_keys(sub, value, here))
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    found.extend(_unknown_config_keys(sub, item, f"{here}[{index}]"))
+    return found
+
+
+def _extension_config_values(
+    extensions: list[Extension], entries: dict[str, ExtensionYaml]
+) -> dict[str, Any]:
+    """各拡張の `extension.yaml` の `config` を検証し、`extensions:` 下の節名ごとに返す。
+
+    Args:
+        extensions: 登録した拡張。
+        entries: 拡張名 -> 読み込んだ `extension.yaml`（無い拡張は含まない）。
+
+    Returns:
+        節名 -> `config` の値（書いていない拡張は含まない。既定値はモデル側）。
+
+    Raises:
+        ValueError: `config_model()` を持たない拡張に `config` を書いた場合、
+            ダッシュボードで編集する設定の項目を書いた場合、未知のキーがある場合。
+    """
+    from lilla_core.core.config import extension_section_name
+
+    values: dict[str, Any] = {}
+    for ext in extensions:
+        entry = entries.get(ext.name)
+        if entry is None or entry.config is None:
+            continue
+        if not isinstance(entry.config, dict):
+            raise ValueError(
+                f"{entry.path}: 'config' must be a mapping, got {type(entry.config).__name__}"
+            )
+        settings = ext.settings_model()
+        if settings is not None:
+            managed = sorted(f"config.{key}" for key in entry.config if key in settings.model_fields)
+            if managed:
+                raise ValueError(
+                    f"{entry.path}: these settings are managed in the dashboard (Extensions "
+                    "page, stored in 'extension_settings') and must be removed: "
+                    + ", ".join(managed)
+                )
+        model = ext.config_model()
+        if model is None:
+            if not entry.config:
+                continue
+            raise ValueError(
+                f"{entry.path}: extension '{ext.name}' has no config, so 'config' must "
+                "not be written"
+            )
+        unknown = _unknown_config_keys(model, entry.config, "config")
+        if unknown:
+            raise ValueError(f"{entry.path}: unknown config key(s): {', '.join(unknown)}")
+        values[extension_section_name(ext.name)] = entry.config
+    return values
+
+
+def read_extension_config_values(
+    config_root: Path, extensions: list[Extension]
+) -> dict[str, Any]:
+    """登録した拡張の `extension.yaml` の `config` を読み、節名ごとに返す。
+
+    `lilla_core.testing.use_extensions()` のように、拡張を自分で渡して設定を合成する
+    場合に使う。ディレクトリの無い拡張は既定値のまま（読み込みの規則は問わない）。
+
+    Raises:
+        ValueError: `extension.yaml` の内容が不正な場合（`_extension_config_values()`）。
+    """
+    entries: dict[str, ExtensionYaml] = {}
+    for ext in extensions:
+        directory = extensions_dir(config_root) / ext.name
+        if directory.is_dir():
+            entries[ext.name] = read_extension_yaml(directory)
+    return _extension_config_values(extensions, entries)
+
+
+def parse_extension_tool_sets(entry: ExtensionYaml) -> dict[str, list[str]]:
+    """`extension.yaml` の `tool_sets` を検証し、セット名 → 要素の並びにして返す。
+
+    形式は `lilla.yaml` の `tools.sets` と同じ（セット名 → ツール YAML の stem か
+    `$セット名` の並び。値が空（`null`）なら空の並び）。セット名の規則も同じで、
+    予約名の `main` は定義できない。参照の展開・循環・未ロードのツール名の検査は
+    `loaders/llm_tool_loader.py` の `validate_tool_sets()` が行う。
+
+    Args:
+        entry: 読み込んだ `extension.yaml`。
+
+    Returns:
+        セット名 → 要素の並び（`tool_sets` を書いていなければ空）。
+
+    Raises:
+        ValueError: `tool_sets` が辞書でない・セット名が規則に合わない・`main` を
+            定義している・要素の並びがリストでない・要素が空でない文字列でない場合。
+    """
+    from lilla_core.core.config import TOOL_SET_NAME_PATTERN
+
+    raw = entry.tool_sets
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"{entry.path}: 'tool_sets' must be a mapping of set name to tool list, "
+            f"got {type(raw).__name__}"
+        )
+    sets: dict[str, list[str]] = {}
+    for name, items in raw.items():
+        if not isinstance(name, str) or not TOOL_SET_NAME_PATTERN.fullmatch(name):
+            raise ValueError(
+                f"{entry.path}: invalid tool set name {name!r}: "
+                "use only ASCII letters, digits, '-' and '_'"
+            )
+        if name == RESERVED_TOOL_SET_NAME:
+            raise ValueError(
+                f"{entry.path}: tool set {name!r} is reserved; define it in tools.sets "
+                "in lilla.yaml (reference this extension's sets there with '$')"
+            )
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise ValueError(
+                f"{entry.path}: tool set {name!r} must be a list, got {type(items).__name__}"
+            )
+        for item in items:
+            if not isinstance(item, str) or not item:
+                raise ValueError(
+                    f"{entry.path}: tool set {name!r} entries must be non-empty strings, "
+                    f"got {item!r}"
+                )
+        sets[name] = list(items)
+    return sets
+
+
+def set_extension_tool_sets(
+    tool_sets: dict[str, dict[str, list[str]]],
+    user_set_names: Iterable[str],
+) -> None:
+    """拡張が定義したツールセットを、名前の衝突を検査してから登録する。
+
+    `set_extensions()` のあとに呼ぶ（登録し直すと空に戻るため）。
+
+    Args:
+        tool_sets: 拡張名 → `parse_extension_tool_sets()` の結果。登録済みの拡張の名前だけを
+            渡す（止めてある拡張のセットは渡さない＝存在しないものとして扱う）。
+        user_set_names: `lilla.yaml` の `tools.sets` のセット名。
+
+    Raises:
+        ValueError: 登録していない拡張のセットを渡した場合、またはセット名が
+            `tools.sets` や他の拡張のセットと衝突している場合。
+    """
+    registered = {ext.name for ext in _extensions}
+    user_names = set(user_set_names)
+    owners: dict[str, str] = {}
+    for ext_name, sets in tool_sets.items():
+        if ext_name not in registered:
+            raise ValueError(f"Tool sets given for an extension that is not loaded: {ext_name!r}")
+        for set_name in sets:
+            if set_name in user_names:
+                raise ValueError(
+                    f"Tool set {set_name!r} of extension {ext_name!r} conflicts with "
+                    "tools.sets in lilla.yaml; rename one of them"
+                )
+            if set_name in owners:
+                raise ValueError(
+                    f"Tool set {set_name!r} is defined by both extension "
+                    f"{owners[set_name]!r} and {ext_name!r}; rename one of them"
+                )
+            owners[set_name] = ext_name
+    _extension_tool_sets.clear()
+    _extension_tool_sets.update(
+        {name: {k: list(v) for k, v in sets.items()} for name, sets in tool_sets.items()}
+    )
+
+
+def get_extension_tool_sets() -> dict[str, dict[str, list[str]]]:
+    """拡張が定義したツールセットを「拡張名 → セット名 → 要素」で返す（コピー）。"""
+    return {name: {k: list(v) for k, v in sets.items()} for name, sets in _extension_tool_sets.items()}
+
+
+def read_extension_tool_sets(
+    config_root: Path, extensions: list[Extension]
+) -> dict[str, dict[str, list[str]]]:
+    """登録した拡張の `extension.yaml` の `tool_sets` を読み、拡張名ごとに返す。
+
+    `lilla_core.testing.use_extensions()` のように、拡張を自分で渡して登録する場合に使う。
+    ディレクトリの無い拡張はセットを持たない。
+
+    Raises:
+        ValueError: `extension.yaml` や `tool_sets` の内容が不正な場合。
+    """
+    result: dict[str, dict[str, list[str]]] = {}
+    for ext in extensions:
+        directory = extensions_dir(config_root) / ext.name
+        if directory.is_dir():
+            sets = parse_extension_tool_sets(read_extension_yaml(directory))
+            if sets:
+                result[ext.name] = sets
+    return result
+
+
+def _dotenv_file_values() -> dict[str, str | None]:
+    """カレントディレクトリの `.env` を読んで返す（無ければ空）。
+
+    `core/config.py` を import すると拡張より先にコアのモジュールが読まれてしまうため、
+    `EnvConfigSettingsSource` と同じファイルを python-dotenv で直接読む。
+    """
+    from dotenv import dotenv_values
+
+    path = Path(_DOTENV_FILE)
+    if not path.is_file():
+        return {}
+    return dotenv_values(path, encoding="utf-8")
+
+
+def _reject_removed_env_var(file_values: dict[str, str | None]) -> None:
+    """廃止した `LILLA_EXTENSIONS` が OS 環境変数か `.env` に残っていたら落とす（空でも）。
+
+    黙って無視すると、移し忘れた拡張が読み込まれないまま起動してしまうため。
+    """
+    if _REMOVED_EXTENSIONS_ENV_VAR in os.environ or _REMOVED_EXTENSIONS_ENV_VAR in file_values:
+        raise ValueError(
+            f"The {_REMOVED_EXTENSIONS_ENV_VAR} environment variable is no longer supported. "
+            f"{_MIGRATION_HINT} Remove {_REMOVED_EXTENSIONS_ENV_VAR} from the environment and .env"
         )
 
 
-def load_extensions(spec: str | None = None) -> list[Extension]:
-    """`LILLA_EXTENSIONS` が指すモジュールを import して拡張を登録する。
+#: 旧設定が残っていたときのエラーに添える移行の案内。
+_MIGRATION_HINT = (
+    f"Extensions are now loaded from ${{CONFIG_ROOT}}/{EXTENSIONS_DIR}/<extension name>/"
+    f"{EXTENSION_YAML} (write the settings under its 'config:'; copy the extension's config "
+    "template to start). The built-in notes and memory extensions are still always loaded: "
+    "add their directories only to change their settings (e.g. move extensions.notes into "
+    "extensions/notes/extension.yaml)."
+)
+
+
+def _config_root(file_values: dict[str, str | None]) -> Path:
+    """`CONFIG_ROOT` を返す。
+
+    `EnvConfigSettingsSource` と同じく OS 環境変数を `.env` より優先し、どちらにも
+    無ければ既定の `/app/config` を使う。
+    """
+    raw = os.environ.get("CONFIG_ROOT", file_values.get("CONFIG_ROOT"))
+    return Path(raw if raw is not None else _DEFAULT_CONFIG_ROOT)
+
+
+def removed_lilla_yaml_keys_message(path: Path, keys: Sequence[str]) -> str:
+    """`lilla.yaml` に廃止したキーが残っていたときのエラーメッセージを組み立てる。
+
+    `core/config.py` の YAML 読み込みも同じ文面を使う。
+    """
+    return (
+        f"{path}: {', '.join(repr(key) for key in keys)} is no longer supported. "
+        f"{_MIGRATION_HINT}"
+    )
+
+
+def _reject_removed_lilla_yaml_keys(config_root: Path) -> None:
+    """`lilla.yaml` に `extension_modules` / `extensions:` が残っていたら落とす。
+
+    拡張の import と設定の合成より前に走るため、`core/config.py` を使わずに
+    `yaml.safe_load` で直接読む（ファイル全体はあとで設定の読み込みがもう一度読む）。
+    """
+    import yaml
+
+    path = config_root / "lilla.yaml"
+    if not path.is_file():
+        return
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return
+    found = [key for key in REMOVED_LILLA_YAML_KEYS if key in data]
+    if found:
+        raise ValueError(removed_lilla_yaml_keys_message(path, found))
+
+
+def load_extensions(config_root: Path | None = None) -> list[Extension]:
+    """`${CONFIG_ROOT}/extensions/` の拡張を読み込んで登録し、設定を合成する。
+
+    `extensions/` 直下のディレクトリはどれも `extension.yaml` を持たなければならず、
+    `enabled: false` のものを除いて拡張を import する。ただしビルトイン拡張
+    （`BUILTIN_EXTENSIONS`）はディレクトリや `extension.yaml` が無くても既定値で常に読み込み、
+    `module` と `enabled: false` は書けない。`module` を省略したら
+    公式拡張パックの `lilla_core.extensions.<名前>` を使う。読み込んだ拡張の `name` は
+    ディレクトリ名と一致しなければならない。ロード順は `requires` から決める
+    （`_sort_by_requires()`。依存先が先、前後が決まらないものは名前の昇順）。
 
     登録のあと、拡張が申告した YAML セクションと秘匿フィールドを
-    `compose_config()` で `AppConfig` へ合成し、`set_config()` でプロセスの設定に
-    据える。`LILLA_EXTENSIONS` が空でも標準機能の拡張（後述）は載る。
+    `compose_config()` で `AppConfig` へ合成し（YAML セクションの値は各拡張の
+    `extension.yaml` の `config:`）、`set_config()` でプロセスの設定に据える。
+    続けて `extension.yaml` の `tool_sets` を `set_extension_tool_sets()` で登録する
+    （`lilla.yaml` の `tools.sets` から `$セット名` で参照できる。`main` へは足さない）。
 
     コアの他の初期化（`get_config()` / コマンド・ツールのロード）より前に
     呼ぶこと。ここで組んだ設定インスタンスを以降の `get_config()` が返すため。
-
-    `.` を含まない短縮名（例: `google_oauth`）は、そのまま import できなければ
-    `lilla_core.extensions.` を補ってもう一度だけ import を試みる
-    （`_import_extension_module`）。公式拡張パック向けの短縮記法で、`.` を含む
-    パス（第三者パックや、すでにフルパスで書いた公式拡張）には適用しない。
-
-    `BUILTIN_EXTENSION_MODULES` の拡張（標準機能のノート置き場 `notes` とメモリ `memory`）は `spec` に
-    よらず常に先頭へ読み込む（他の拡張が `requires` で依存しても並び順を気にせずに
-    済むため）。`spec` に同じ拡張が書かれていたら（短縮名・フルパスのどちらでも）、
-    二重登録で落とさずに WARNING を出して読み飛ばす。
+    `CONFIG_ROOT` の解決も、拡張より先にコアのモジュールを import しないよう
+    `core/config.py` を使わずに行う（解決規則は同じ）。
 
     Args:
-        spec: カンマ区切りの import パス。`None` なら `LILLA_EXTENSIONS` を読む。
+        config_root: 拡張を探す `CONFIG_ROOT`。`None` なら OS 環境変数 / `.env` /
+            既定値（`/app/config`）から決める（テスト・スクリプト向けの引数）。
 
     Returns:
-        ロード順に並んだ `Extension` インスタンスのリスト（先頭は標準機能の拡張）。
+        ロード順に並んだ `Extension` インスタンスのリスト。
 
     Raises:
-        ImportError: モジュールを import できない場合（短縮名の解決も失敗した場合を含む）。
+        ImportError: `module` を import できない場合。
         AttributeError: モジュールが `extension` 属性を持たない場合。
         TypeError: `extension` が `Extension` インスタンスでない場合。
-        ValueError: 名前または貢献キーが衝突している場合、`requires` の依存が
-            満たされない場合、`required_*()` が誰も提供しない名前を要求した場合、
-            または `default_prompt()` の形が不正な場合。
+        ValueError: 廃止した環境変数 `LILLA_EXTENSIONS`・`lilla.yaml` の
+            `extension_modules` / `extensions:` が残っている場合、`extension.yaml` が
+            無い・不正な場合（ビルトイン拡張の `module` / `enabled: false` を含む）、ディレクトリ名と `name` が違う場合、名前または貢献キーが
+            衝突している場合、`requires` の依存先が無い・止めてある・循環している場合、
+            `required_*()` が誰も提供しない名前を要求した場合、
+            `default_prompt()` の形が不正な場合、または `tool_sets` が不正・
+            セット名が衝突している場合。
         pydantic.ValidationError: 合成後のモデルで設定の検証に失敗した場合。
     """
-    if spec is None:
-        spec = os.environ.get(EXTENSIONS_ENV_VAR, "")
+    file_values = _dotenv_file_values()
+    _reject_removed_env_var(file_values)
+    root = Path(config_root) if config_root is not None else _config_root(file_values)
+    _reject_removed_lilla_yaml_keys(root)
 
-    module_paths = [part.strip() for part in spec.split(",") if part.strip()]
-    extensions: list[Extension] = [
-        _extension_of(importlib.import_module(path), path)
-        for path in BUILTIN_EXTENSION_MODULES
-    ]
-    builtin_ids = {id(ext) for ext in extensions}
-    for module_path in module_paths:
-        # 標準機能の短縮名・フルパスは import せずに見分ける（短縮名がカレントディレクトリの
-        # 同名パッケージなどに解決されて別物を読むのを避けるため）。
-        if _names_builtin_module(module_path):
-            ext = None
-        else:
-            ext = _extension_of(_import_extension_module(module_path), module_path)
-        if ext is None or id(ext) in builtin_ids:
-            logger.warning(
-                "Extension module '%s' is now a built-in feature and is always loaded; "
-                "skipping it. Remove it from %s.",
-                module_path,
-                EXTENSIONS_ENV_VAR,
-            )
-            continue
-        extensions.append(ext)
+    entries = _with_builtin_extensions(root, scan_extension_dirs(root))
+    enabled = [entry for entry in entries if entry.enabled]
+    disabled = frozenset(entry.name for entry in entries if not entry.enabled)
+    loaded = [_import_extension(entry) for entry in enabled]
+    extensions = _sort_by_requires(loaded, disabled)
 
     # コアの他モジュールより先に拡張モジュールを import させるため、`config` の
     # import は拡張の import が終わったここまで遅らせる。
     from lilla_core.core.config import compose_config, set_config
 
     set_extensions(extensions)
-    set_config(compose_config(get_config_models(), get_env_fields()))
+    values = _extension_config_values(
+        get_extensions(), {entry.name: entry for entry in enabled}
+    )
+    config = compose_config(get_config_models(), get_env_fields(), values)
+    set_config(config)
+    tool_sets = {entry.name: parse_extension_tool_sets(entry) for entry in enabled}
+    set_extension_tool_sets(
+        {name: sets for name, sets in tool_sets.items() if sets}, config.tools.sets
+    )
+    _disabled_extension_names.update(disabled)
+    return get_extensions()
+
+
+def get_disabled_extension_names() -> list[str]:
+    """`load_extensions()` が `enabled: false` で読み込まなかった拡張の名前を昇順で返す。"""
+    return sorted(_disabled_extension_names)
+
+
+def log_loaded_extensions() -> None:
+    """読み込んだ拡張と止めた拡張を INFO ログに出す。
+
+    `load_extensions()` はログの設定（`setup_logging()`）より前に呼ばれ、その時点の
+    ログは捨てられるため、読み込みの結果はログの設定のあとにこの関数で出す。
+    読み込んだ拡張が無ければ `Extensions loaded`、止めた拡張が無ければ
+    `Extensions disabled` の行は出さない。
+    """
+    extensions = get_extensions()
     if extensions:
         logger.info("Extensions loaded: %s", ", ".join(ext.name for ext in extensions))
-    return get_extensions()
+    disabled = get_disabled_extension_names()
+    if disabled:
+        logger.info("Extensions disabled: %s", ", ".join(disabled))
 
 
 def get_extensions() -> list[Extension]:

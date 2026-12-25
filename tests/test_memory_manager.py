@@ -656,7 +656,7 @@ class TestBuildSystemPrompt:
     ) -> None:
         """プロバイダ未登録の client_type では例外を出さず何も付与しない。
 
-        コア単体起動（`LILLA_EXTENSIONS` 未設定）で "lilla-client" の
+        コア単体起動（`extension_modules` 未設定）で "lilla-client" の
         プロバイダが登録されていない状況に相当する。
         """
         result = await manager.build_system_prompt(client_type="unknown-client")

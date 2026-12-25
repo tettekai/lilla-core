@@ -1,4 +1,4 @@
-# メモリ（標準機能）
+# メモリ（公式拡張パック）
 
 `memory` 拡張は、会話の中で長期的に覚えておきたいこと（好み・決定事項・約束・学んだことなど）を
 記録し、夜間に整理して [ノート置き場（notes）](notes.md) の `memory/` の下へ長く残す仕組みです。
@@ -14,9 +14,12 @@
 
 ## 有効化
 
-notes と同じ **標準機能** で、`LILLA_EXTENSIONS` に並べなくても常に読み込まれます
-（`LILLA_EXTENSIONS` に `memory` / `lilla_core.extensions.memory` が残っていたら、WARNING を出して
-読み飛ばします）。会話で使うかどうかは、ダッシュボードの設定 `use_in_conversation`（既定はオン）で
+memory は notes と同じビルトイン拡張で、常に読み込まれます（無効にはできません）。書く設定は無いので、
+`${CONFIG_ROOT}/extensions/memory/` は置かなくてかまいません（置くなら空の `extension.yaml` でよく、
+`enabled: false` や `module` を書くと起動時に落ちます）。整理した結果を notes へ書くため
+`requires = ("notes",)` を持ちます（notes もビルトインなので、常にそろっています）。
+
+会話で使うかどうかは、ダッシュボードの設定 `use_in_conversation`（既定はオン）で
 決めます。
 
 ツール YAML とタスク YAML は拡張に同梱しているので、`${CONFIG_ROOT}/tools` に置かなくても次のものが
@@ -43,8 +46,12 @@ tools:
       - llm_notes_list
 ```
 
+`config.example/lilla.yaml` のように 2 つの LLM ツールを `tools.sets` のセット `memory` にまとめておけば、
+`main` には `$memory`（notes のツールも使うなら `$notes` も）と書くだけで済みます。memory はビルトイン
+拡張でディレクトリを置かなくてよいため、セットは `extension.yaml` の `tool_sets` ではなく `lilla.yaml` に書きます。
+
 MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`entries` に `{content, created_at}` を
-追記順に持つ）です。`lilla.yaml` の `extensions.memory` には今は項目が無く、節ごと省略できます。
+追記順に持つ）です。`extension.yaml` の `config:` に書く項目は今は無く、省略します。
 
 ## notes の `memory/` の構成
 
@@ -131,7 +138,7 @@ MongoDB のコレクションは `remember`（`_id` が日付 `YYYY-MM-DD`、`en
 （memory は `Extension.notes_watched_paths()` で `core.md` を申告しません）。
 
 一度に多くの行が消える変更は、notes の [大きく消える変更の通知](notes.md#大きく消える変更の通知) で
-従来どおりエラー通知チャンネルへ知らせます。中身を確かめたいときは、ダッシュボードの「ノート」画面の
+お知らせチャンネル（`discord.info_channel_id`。未設定なら Discord へは出しません）へ知らせます。中身を確かめたいときは、ダッシュボードの「ノート」画面の
 「直前の版」や、`/notes.git` を clone して Git の履歴を見てください。
 
 ## 注意

@@ -47,6 +47,16 @@ def alert(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
 
 @pytest.fixture
+def info_alert(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """申告されたファイルの変更の通知（`notify_info`）をモックにして返す。"""
+    from lilla_core.core import error_notify
+
+    mock = AsyncMock()
+    monkeypatch.setattr(error_notify, "notify_info", mock)
+    return mock
+
+
+@pytest.fixture
 def notify(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """`notify_error` をモックにして返す。"""
     from lilla_core.core import error_notify

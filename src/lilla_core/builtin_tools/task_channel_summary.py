@@ -16,16 +16,15 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import date, datetime, time, timedelta, timezone
 
 from lilla_core.utils.datetime_utils import local_now, local_timezone, to_jst_date
+from lilla_core.utils.prompt_tags import neutralize_tag
 
 logger = logging.getLogger(__name__)
 
 #: 要約対象の本文を囲むタグ（抜け出しを防ぐため本文側の同名タグは無害化する）。
 _TRANSCRIPT_TAG = "channel_transcript"
-_TAG_BREAKOUT_RE = re.compile(rf"</?\s*{_TRANSCRIPT_TAG}\s*>", re.IGNORECASE)
 
 #: 要約専用のシステムプロンプト。キャラクター用のプロンプトは使わない。
 _SUMMARY_SYSTEM_PROMPT = (
@@ -266,9 +265,7 @@ class ChannelSummaryTask:
             stamp = doc["time"].astimezone(tz).strftime("%H:%M")
             lines.append(f"[{stamp}] {role}: {text}")
 
-        transcript = _TAG_BREAKOUT_RE.sub(
-            f"[{_TRANSCRIPT_TAG} tag]", "\n".join(lines)
-        ).strip()
+        transcript = neutralize_tag("\n".join(lines), _TRANSCRIPT_TAG).strip()
         if len(transcript) > self._max_transcript_chars:
             transcript = "...\n" + transcript[-self._max_transcript_chars:]
         return transcript

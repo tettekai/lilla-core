@@ -323,6 +323,52 @@ class TestSendToDiscord:
         channel.send.assert_called_once_with("テスト")
 
     @pytest.mark.asyncio
+    async def test_channel_target_fetches_on_cache_miss(self):
+        """channel: ターゲットで get_channel がミスしたら fetch_channel で解決して送信する。"""
+        client, channel = self._make_discord_client()
+        client.get_channel = MagicMock(return_value=None)
+        client.fetch_channel = AsyncMock(return_value=channel)
+
+        await send_to_discord(client, "channel:99999", "テスト")
+
+        client.get_channel.assert_called_once_with(99999)
+        client.fetch_channel.assert_awaited_once_with(99999)
+        channel.send.assert_called_once_with("テスト")
+
+    @pytest.mark.asyncio
+    async def test_channel_target_does_not_fetch_on_cache_hit(self):
+        """channel: ターゲットで get_channel がヒットしたら fetch_channel は呼ばない。"""
+        client, channel = self._make_discord_client()
+        client.fetch_channel = AsyncMock()
+
+        await send_to_discord(client, "channel:99999", "テスト")
+
+        client.fetch_channel.assert_not_called()
+        channel.send.assert_called_once_with("テスト")
+
+    @pytest.mark.asyncio
+    async def test_channel_target_propagates_fetch_error(self):
+        """fetch_channel の失敗はそのまま呼び出し元へ伝え、送信も保存もしない。"""
+        client, channel = self._make_discord_client()
+        client.get_channel = MagicMock(return_value=None)
+        client.fetch_channel = AsyncMock(side_effect=RuntimeError("not found"))
+        repo = MagicMock()
+        repo.save = AsyncMock()
+
+        with pytest.raises(RuntimeError):
+            await send_to_discord(client, "channel:99999", "テスト", repo=repo)
+
+        channel.send.assert_not_called()
+        repo.save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_non_integer_channel_id_raises(self):
+        """channel: の ID が整数でなければ ValueError を送出する。"""
+        client, _ = self._make_discord_client()
+        with pytest.raises(ValueError):
+            await send_to_discord(client, "channel:abc", "メッセージ")
+
+    @pytest.mark.asyncio
     async def test_invalid_target_raises(self):
         """不正な target 形式は ValueError を送出する。"""
         client, _ = self._make_discord_client()

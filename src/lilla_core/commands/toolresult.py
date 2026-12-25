@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import TYPE_CHECKING
 
 from lilla_core.commands.attachment_body import resolve_command_body
@@ -15,6 +14,7 @@ from lilla_core.commands.discord_util import resolve_discord_channel
 from lilla_core.commands.registry import register_command
 from lilla_core.core.llm_call_origin import llm_call_origin
 from lilla_core.services.message_util import resolve_dm_channel
+from lilla_core.utils.prompt_tags import neutralize_tag
 
 if TYPE_CHECKING:
     from lilla_core.repository.conversation_repository import SavedConversation
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 _DISCORD_CHUNK_SIZE = 1900
 
 # 外部エージェント由来テキストを囲むタグの開始/終了に見える文字列
-_TAG_BREAKOUT_RE = re.compile(r"</?\s*external_agent_response\s*>", re.IGNORECASE)
+_EXTERNAL_RESPONSE_TAG = "external_agent_response"
 
 # 外部エージェント由来テキストを「指示」ではなく「情報」として扱わせるための追加指示
 _INJECTION_GUARD_PROMPT = (
@@ -102,7 +102,7 @@ def _sanitize_external_response(text: str) -> str:
     タグの囲みが崩れると、システムプロンプト側の紐付け（タグ内は指示ではなく情報）
     そのものが無効化されうるため、埋め込み前に必ず通す。
     """
-    return _TAG_BREAKOUT_RE.sub("[external_agent_response tag]", text)
+    return neutralize_tag(text, _EXTERNAL_RESPONSE_TAG)
 
 
 async def _generate_reply(record: dict, result_text: str, client_type: str) -> str:

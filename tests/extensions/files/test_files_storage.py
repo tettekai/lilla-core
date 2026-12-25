@@ -30,15 +30,16 @@ def dirs(tmp_path: Path) -> dict[str, Path]:
 
 
 def _compose(dirs: dict[str, Path], writable: bool = True):
-    """`extensions.files` を書いた `lilla.yaml` で拡張を登録するコンテキストを返す。"""
-    from lilla_core.testing import use_extensions, write_minimal_lilla_yaml
+    """files の `extension.yaml` を書いた構成で拡張を登録するコンテキストを返す。"""
+    from lilla_core.testing import use_extensions, write_extension_yaml, write_minimal_lilla_yaml
 
     config_root = dirs["root"] / "config"
     config_root.mkdir(exist_ok=True)
     section = {"read_only_dirs": [str(dirs["data"])]}
     if writable:
         section["writable_dirs"] = [str(dirs["out"])]
-    write_minimal_lilla_yaml(config_root, extra={"extensions": {"files": section}})
+    write_minimal_lilla_yaml(config_root)
+    write_extension_yaml(config_root, "files", section)
     return use_extensions(files.extension, config_root=config_root)
 
 
