@@ -1,0 +1,19 @@
+# web 拡張の設定（${CONFIG_ROOT}/extensions/web/extension.yaml）。
+config:
+  # 検索・取得に使うサービス（今は deepseek だけ）
+  provider: deepseek
+  deepseek:
+    # API キーを入れた環境変数の名前（キーそのものは書かない）
+    api_key_env: DEEPSEEK_API_KEY
+    # API のベース URL
+    base_url: https://api.deepseek.com
+    # HTTP のタイムアウト（秒）
+    timeout: 60
+
+# この拡張のツールセット。通常会話には、lilla.yaml の tools.sets.main に
+# `llm_web_expert` だけを書くのがおすすめ（非公開データと外部のページを分けるため）。
+# `$web` と書くと、検索・取得を通常会話の LLM に直接見せる（main へは自動では足されない）。
+tool_sets:
+  web:
+    - llm_web_search
+    - llm_web_fetch

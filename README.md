@@ -60,8 +60,8 @@ it needs, and exposes itself from its module as `extension = MyExtension()`.
 The official extension pack ships with the core: the Git-backed notes store (`notes`),
 long-term memory (`memory`, which needs `notes`), Google OAuth (`google-oauth`), Google Calendar
 (`google-calendar`), Google Drive / Sheets (`google-drive`), local file read / write (`files`),
-and the diary (`diary`). Official extensions may omit `module`, and each ships an
-`extension.yaml` template (the package's `config_template/`).
+web search and page fetch (`web`), and the diary (`diary`). Official extensions may omit
+`module`, and each ships an `extension.yaml` template (the package's `config_template/`).
 
 ## Optional decision helper (Jev)
 

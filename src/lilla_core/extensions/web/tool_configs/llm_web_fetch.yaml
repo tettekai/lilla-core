@@ -1,0 +1,3 @@
+type: llm_web_fetch
+# 1 回に返す本文の上限（文字数）。超えた分は offset で続きを読む
+max_content_chars: 20000

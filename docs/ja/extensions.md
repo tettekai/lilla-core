@@ -81,6 +81,10 @@ mkdir -p "$CONFIG_ROOT/extensions"
 cp -r "$LILLA_CORE/extensions/files/config_template" "$CONFIG_ROOT/extensions/files"
 ```
 
+同梱しているのは、[Google OAuth / Calendar / Drive](google.md)・[ローカルのファイル読み書き](files.md)・
+[ウェブ検索・ページ取得](web.md)（`web`。DeepSeek の検索・取得 API と、それを使う Web 専門家）・
+[日記](diary.md)と、ビルトインの[ノート置き場](notes.md)・[メモリ](memory.md)です。
+
 自作の拡張でも、`config_template_dir()` で雛形のディレクトリを返しておくと、導入する人が
 同じ手順でコピーできます（コアは読み込みには使いません）。
 

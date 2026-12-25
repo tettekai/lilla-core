@@ -27,6 +27,9 @@
 `${CONFIG_ROOT}/tools` に置かなくても読み込まれます。2 つの拡張が同じ stem を同梱していると
 起動時に失敗します。
 
+たとえば公式拡張パックの [`web`](web.md) は、ウェブ検索・ページ取得と、それを使う Web 専門家
+（`llm_web_search` / `llm_web_fetch` / `llm_web_expert`）の YAML を同梱しています。
+
 ### 同梱ツールの上書き（上級者向け）
 
 同梱した YAML の値を変えたいときは、`${CONFIG_ROOT}/extensions/<拡張名>/tools/` に同じ stem の

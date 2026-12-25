@@ -55,7 +55,7 @@ config:            # 拡張の設定（省略可）
 
 公式拡張パックとして、Git リポジトリに保存するノート置き場（`notes`）・長期記憶（`memory`。`notes` が必要）・
 Google OAuth（`google-oauth`）・Google Calendar（`google-calendar`）・Google Drive / Sheets（`google-drive`）・
-ローカルのファイル読み書き（`files`）・日記（`diary`）を同梱しています。公式拡張パックは `module` を省略でき、
+ローカルのファイル読み書き（`files`）・ウェブ検索とページ取得（`web`）・日記（`diary`）を同梱しています。公式拡張パックは `module` を省略でき、
 それぞれ `extension.yaml` のひな形（パッケージの `config_template/`）を持っています。
 
 ## 任意の判定ヘルパー（Jev）
