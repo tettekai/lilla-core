@@ -616,6 +616,24 @@ tr.clickable:hover { background: var(--bg-secondary); }
   outline: none;
 }
 
+.skill-add-form > button {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 14px;
+}
+
+.skill-add-form > button:hover:not(:disabled) { border-color: var(--accent); }
+
+.skill-add-form > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .skill-heading {
   align-items: baseline;
   display: flex;
