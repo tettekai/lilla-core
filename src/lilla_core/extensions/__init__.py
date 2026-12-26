@@ -13,6 +13,7 @@ import されることはない。有効化は利用者が `${CONFIG_ROOT}/exten
   Google Drive のテキストファイルの読み書きと Google Sheets の読み取りのクライアントと
   LLM ツール（フォルダのホワイトリストで範囲を絞る）
 - `files`（`name = "files"`）: ローカルのディレクトリのホワイトリスト内のテキストファイルの読み書き
+- `web`（`name = "web"`）: ウェブ検索・ページ取得と、それを使う Web 専門家の LLM ツール
 - `notes`（`name = "notes"`）: bare Git リポジトリのノート置き場
 - `memory`（`name = "memory"`、`requires = ("notes",)`）: 会話で覚えておきたいことの記録と夜間の整理
 - `diary`（`name = "diary"`）: 日記ドラフト

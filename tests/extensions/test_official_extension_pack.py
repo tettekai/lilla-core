@@ -54,6 +54,7 @@ class TestDisplayNames:
             "lilla_core.extensions.google_calendar": "Google カレンダー",
             "lilla_core.extensions.google_drive": "Google ドライブ",
             "lilla_core.extensions.files": "ファイル",
+            "lilla_core.extensions.web": "ウェブ検索",
         }
         for module_path, display_name in expected.items():
             ext = importlib.import_module(module_path).extension

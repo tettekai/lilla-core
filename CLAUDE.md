@@ -23,7 +23,7 @@ Bearer 認証・CORS・拡張からのルート登録）だけ。クライアン
 会話 API など）は拡張が `http_routes()` で申告して載せ、コアには持ち込まない。
 
 もう 1 つの例外は **公式拡張パック**（`src/lilla_core/extensions/`）で、特定の外部サービス
-連携（Google OAuth / Google Calendar / Google Drive）とコア単体で使える汎用の拡張（ノート置き場 `notes`・メモリ `memory`・ローカルファイル `files`・日記 `diary`）をコアのリポジトリに同梱している。ただしこれは
+連携（Google OAuth / Google Calendar / Google Drive）とコア単体で使える汎用の拡張（ノート置き場 `notes`・メモリ `memory`・ローカルファイル `files`・ウェブ検索 `web`・日記 `diary`）をコアのリポジトリに同梱している。ただしこれは
 コア本体ではなく、外部の拡張と同じ `Extension` 契約だけで書いた拡張の実装で、
 `${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を置いたときだけ読み込まれる（`module` は省略できる。ビルトイン拡張は下記の例外）。コア本体（`extensions/` の外）から公式拡張パックを import しては
 ならず、公式拡張パック内の拡張が必要とする配線も `Extension` のメソッドで表す（「拡張」と
@@ -569,7 +569,7 @@ import パス（`lilla_core.builtin_tools.task_scheduled_llm`。`is_import_path`
 コアに同梱する `Extension` の実装。コア本体からは import されず（`tests/extensions/test_official_extension_pack.py`
 が検査する）、`${CONFIG_ROOT}/extensions/<拡張名>/extension.yaml` を置いたときだけ読み込まれる（`module` は省略できる。ひな形は各パッケージの `config_template/`。`Extension.config_template_dir()`）。各パッケージの
 `__init__.py` はモジュールの import 時に `extension` を生成するため、サブモジュールを
-トップレベルで import しない。利用者向けの説明は `docs/ja/google.md`（英訳 `docs/en/google.md`）・`docs/ja/files.md`（英訳 `docs/en/files.md`）・`docs/ja/notes.md`・`docs/ja/diary.md`・`docs/ja/memory.md`。保存先の共通インタフェースは `docs/ja/file-storage.md`。
+トップレベルで import しない。利用者向けの説明は `docs/ja/google.md`（英訳 `docs/en/google.md`）・`docs/ja/files.md`（英訳 `docs/en/files.md`）・`docs/ja/web.md`・`docs/ja/notes.md`・`docs/ja/diary.md`・`docs/ja/memory.md`。保存先の共通インタフェースは `docs/ja/file-storage.md`。
 
 | ファイル | 役割 |
 |----------|------|
@@ -599,6 +599,10 @@ import パス（`lilla_core.builtin_tools.task_scheduled_llm`。`is_import_path`
 | `files/tools/llm_file_read.py` | （LLM ツール。関数名 `file_read`）UTF-8 テキストを `offset` / `limit`（文字数。上限 `max_read_chars`）で返し、続きがあれば `truncated` と `next_offset`。テキストとして読めないファイル・50MB 超は中身を返さない |
 | `files/tools/llm_file_write.py` | （LLM ツール。関数名 `file_write`）`Access.WRITE` のときだけ UTF-8（BOM 無し・改行変換なし）で書く。`mode` は `create`（既存なら失敗）/ `overwrite` / `append`（後 2 つは無ければ作る。`append` は既存ファイルの先頭を `ensure_text_head` で確かめ、UTF-8 のテキストとして読めなければ断る）。親ディレクトリは作る |
 | `files/tools/llm_file_search.py` | （LLM ツール。関数名 `file_search`）配下（空文字ならすべて）のテキストファイルから `query` を含む行を大文字小文字を区別せずに探す。読めないファイル（`NotTextError` / `FileTooLargeError` / `OSError`。それ以外の例外は `run_file_operation` へ上げる）・5MB 超は黙って飛ばし、空文字の全体検索では存在しないディレクトリも飛ばす。外を指すファイルは読まずディレクトリのリンクは辿らない。該当 50 件・読むファイル 2,000 件で切り詰めて `truncated` |
+| `web/__init__.py` | `WebExtension`（`name = "web"`。他の拡張に依存しない）と `extensions.web` のモデル `WebConfig`（`provider`（`deepseek` のみ）/ `deepseek`（`DeepSeekConfig`。`api_key_env`（環境変数名の形だけを受け付ける）/ `base_url` / `timeout`）。`extra="forbid"`。全項目に既定値）。申告は `config_model()`・`display_name()`・`tool_roots()`（`tools/`）・`tool_config_roots()`（`tool_configs/`。3 つのツールの YAML を同梱）・`config_template_dir()`（セット `web` は雛形にだけある） |
+| `web/web_tools.py` | ツール共通の処理。`call_web_api()` が設定と API キー（環境変数）を読み、`send_http_request` で送って応答の JSON を返す。失敗は LLM へ見せてよい短い文言の `WebToolError` に変換し（プロキシの拒否は API の 403 と区別する）、応答本文と API キーは載せない。`wrap_external_content()` が外部のデータを `<external_content source=… url=…>` で囲み、中の同名のタグを `neutralize_tag` で無害化する |
+| `web/tools/llm_web_{search,fetch}.py` | （LLM ツール）検索（`need_content` は false 固定。`title` / `url` / `summary` / `site_name` / `date` だけを返す）と、ページ取得（URL の形式だけを検査し、出どころは制限しない。本文は YAML の `max_content_chars` で切り、`offset` / `next_offset` で続きを読む） |
+| `web/tools/llm_web_expert.py` | （LLM ツール）組み込みの `llm_expert` のラッパー。空の `prompt`（同梱の `prompts/` から `ui.locale` → `ja` → `en`）と `available_tools`（`llm_web_search` / `llm_web_fetch`。`$web` は利用者の `extension.yaml` にしか無いため使わない）を既定値で埋め、回答を `<external_content>` で囲む。同梱の YAML は `prompt` / `llm_provider` を `null` で書き、別の専門家の中から呼ばれたときに外側の値が context 経由で混ざらないようにしている |
 | `notes/__init__.py` | `NotesExtension`（`name = "notes"`。他の拡張に依存しない）と `extensions.notes` のモデル `NotesConfig`（`max_content_chars`（既定 1,000,000・上限 3,000,000）/ `max_read_chars`（既定 100,000）/ `repo_path`（絶対パスのみ。既定 `/app/data/notes.git`）/ `deletion_alert_lines`（既定 50・1 以上）。`extra="forbid"`。廃止した `history_retention_days` は `_reject_removed_keys` が移行先を示して落とす。全項目に既定値で節ごと省略できる）。申告は `config_model()`・`setup()`（`get_notes_repo().init_repository()`。開けなくても例外を投げず ERROR ログだけで起動を続ける。ほかの拡張の起動を巻き込まないため）・`tool_roots()`（`tools/`）・`tool_config_roots()`（`tool_configs/`。4 つのツールの YAML を同梱し既定で有効。通常会話で使うには `tools.sets.main` に並べる）・`locale_dirs()`・`default_prompt()`（ルート直下へは書けないことと書けるトップレベルディレクトリを `paths.writable_top_level_dirs()`（notes 自身の `user/` と、拡張が `notes_directories()` で宣言したディレクトリ）から組み立てた `ja` / `en`）・`notes_directories()`（notes 自身の `user/`。`paths.CORE_WRITABLE_TOP_LEVEL_DIRS`）・`file_storages()`（保存先 `notes`）・`dashboard_page()`（常用ナビの「ノート」。ラベルはダッシュボードに合わせて日本語の直書き）・`dashboard_static_dir()`（`dashboard/page.js`）・`dashboard_routes()`（`dashboard_api.build_routes()`）・`http_routes()`（`git_http.build_routes()`。共有 HTTP サーバーの `/notes.git`） |
 | `notes/errors.py` | 例外。`NotesError`（`FileStorageError` の派生）と `NotesPathError`（パスの形式・ファイルとディレクトリの食い違い）/ `NotesNotFoundError` / `NotesExistsError` / `NotesTooLargeError`。派生の 4 つは対応する `FileStorage*Error` も継承する（大きすぎるは `FileStorageNotTextError`） |
 | `notes/paths.py` | 論理パスの規則（`normalize_path`。`/` 区切りの相対パス。先頭・末尾の `/`・空の要素・`.` / `..`・`\`・制御文字・前後に空白のある要素・512 文字 / 要素 255 文字超えを拒否し、NFC へ正規化する。`allow_empty` で最上位の空文字を許す）と、書き込める場所の規則（`check_writable_path`。ルート直下のファイルと、`writable_top_level_dirs()`（notes 自身の `user/`＝`CORE_WRITABLE_TOP_LEVEL_DIRS` に、ロード済みの拡張が `notes_directories()` で宣言したディレクトリをロード順に足したもの。`default_prompt()` とエラー文 `writable_top_level_message()` もここから組み立てる）に無いトップレベルへの書き込みを `NotesPathError` で拒否する。`service` の `write_note` / `restore_previous_version` と Git の push の検査（`git_http`）が呼び、読み取り・一覧・検索・削除にはかけない） |
@@ -715,7 +719,7 @@ YAML 由来の必須セクション（`discord.my_user_id`）を持つ `tests/fi
 | `locale_dirs` | `get_locale_dirs(extensions=None)` / `ui.messages.validate_catalogs` | 拡張が同梱する UI 文言カタログ（`{locale}.yaml`）のディレクトリ。トップレベルのキーはその拡張の `name` ただ 1 つでなければならず、違反・コアのトップレベルキーとの衝突は登録時に `ValueError` で fail-fast する。1 つの拡張が複数返したらロード順に浅くマージする。存在しないディレクトリは WARNING で読み飛ばす（ロケールごとに 1 回） |
 | `command_packages` | `get_command_packages` | `load_all_commands()` が追加で走査するパッケージ |
 | `display_name` | `extension_display_name` | ダッシュボードの設定画面に出す表示名（既定 `None`＝`name`）。空でない文字列以外はロード時に落ちる |
-| `config_template_dir` | （コアは呼ばない。利用者がコピーする） | `extension.yaml` のひな形を置いたディレクトリ（既定 `None`）。公式拡張パックの 7 つはパッケージの `config_template/` を返す |
+| `config_template_dir` | （コアは呼ばない。利用者がコピーする） | `extension.yaml` のひな形を置いたディレクトリ（既定 `None`）。公式拡張パックの拡張はパッケージの `config_template/` を返す |
 | `dashboard_page` | `get_dashboard_pages` | 観測用ダッシュボードへ足すタブ 1 つ（`DashboardPage(label, group)`。`group` は `main` / `admin`）。経路は申告せず `Extension.name` から導出する（`#/{name}` / `#/admin/{name}` / `/api/{name}` / `/oauth/{name}` / `/static/ext/{name}/`）。コアが返すのは導出済みの `DashboardPageEntry` |
 | `dashboard_static_dir` | `get_dashboard_static_mounts` | ホストが `/static/ext/{name}/` に載せる静的ファイルのディレクトリ。タブを出すなら直下に `page.js` を置く（返さないとロード時に落ちる） |
 | `dashboard_routes` | `get_dashboard_routes` | ホストがセッション認証の内側へ足す HTTP ルート（`DashboardRoute(method, path, handler)`）。パスは `/api/{name}` 配下のみ |
