@@ -11,6 +11,10 @@
 
 - 公式拡張パックに、ウェブ検索・ページ取得の拡張 `web`（`lilla_core.extensions.web`）を足した（#419）。DeepSeek の Search & Fetch API を使う `llm_web_search` / `llm_web_fetch` と、それを使って調べる専門家 `llm_web_expert`（組み込みの `llm_expert` のラッパー。既定のプロンプトを ja / en で同梱）の 3 つのツールを、YAML ごと同梱する。`${CONFIG_ROOT}/extensions/web/extension.yaml` を置いたときだけ読み込み、API キーは環境変数（既定 `DEEPSEEK_API_KEY`）から読む。検索・取得の結果と専門家の回答は `<external_content>` で囲み、指示ではなくデータとして LLM へ渡す。通常会話には、非公開データと外部のページを分けるため `llm_web_expert` だけを `tools.sets.main` に並べる使い方を推奨する。説明は `docs/ja/web.md`
 
+### Fixed
+
+- ツールループの途中で LLM プロバイダーが変わったとき（resolver の切り替え・失敗後の選び直し・`final_reply_provider` の書き直し・上限到達時のまとめ）、思考を載せるフィールド名の違いで次の送信が HTTP 400（DeepSeek の `reasoning_content` の送り返しの要求など）になるのを直した（#445）。具体プロバイダーに任意の `reasoning_field`（既定 `reasoning_content`）を足し、送る直前に、前のプロバイダーが返した思考を送り先のフィールド名へコピーする。思考を `reasoning` で返すプロバイダー（さくらの AI Engine など）には `reasoning_field: reasoning` を書く。会話履歴には保存しない。説明は `docs/ja/llm-resolver.md`
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

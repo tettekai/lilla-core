@@ -67,6 +67,9 @@ LLM_RETRY_MAX_WAIT_SECONDS = 30.0
 #: 具体プロバイダーの `cooldown_seconds` の既定値（失敗したプロバイダーを記憶する秒数）
 LLM_COOLDOWN_SECONDS = 300.0
 
+#: 具体プロバイダーの `reasoning_field` の既定値（思考を載せるメッセージのフィールド名）
+LLM_REASONING_FIELD = "reasoning_content"
+
 #: resolver の `max_reselections` の既定値（1 回の LLM 呼び出しで別プロバイダーへ選び直す上限）
 LLM_MAX_RESELECTIONS = 2
 
@@ -138,6 +141,10 @@ class LlmProviderConfig(BaseModel):
     # 接続エラー・タイムアウト）のあと、このプロバイダーを失敗したものとして記憶する秒数
     # （0 以上。既定 300 秒。0 で記憶しない）。応答に `Retry-After` があればそちらを使う
     cooldown_seconds: float | None = None
+    # 具体プロバイダーのみ。assistant メッセージの思考を載せるフィールド名（既定
+    # `reasoning_content`）。ツールループの途中で名前の違うプロバイダーへ変わったとき、
+    # 送る直前に思考をこの名前へコピーする（`api/llm_client.py`）
+    reasoning_field: StrictStr | None = None
     # resolver のみ。1 回の LLM 呼び出しが失敗したあと、`resolve` を呼び直して別の具体
     # プロバイダーへ同じリクエストを送る回数の上限（0 以上の整数。既定 2。0 で選び直さない）
     max_reselections: StrictInt | None = None
@@ -175,6 +182,8 @@ class LlmProviderConfig(BaseModel):
         30 秒・false）を入れる。`max_retries` は 0 以上、秒数は正の数に限る。
         `cooldown_seconds` は具体プロバイダーだけ（0 以上・既定 300 秒）、`max_reselections` は
         resolver だけ（0 以上の整数・既定 2）が持つ。
+        `reasoning_field` は具体プロバイダーだけが持ち、空文字は不可で、未指定なら
+        `reasoning_content` を入れる。
         """
         if self.keep_alive is not None and self.type != "ollama":
             raise ValueError(
@@ -196,6 +205,7 @@ class LlmProviderConfig(BaseModel):
                     "output_price_per_million_tokens",
                     "final_reply_provider",
                     "cooldown_seconds",
+                    "reasoning_field",
                     *_LLM_RETRY_FIELDS,
                 )
                 if getattr(self, name) is not None
@@ -236,6 +246,10 @@ class LlmProviderConfig(BaseModel):
                 self.cooldown_seconds = LLM_COOLDOWN_SECONDS
             elif self.cooldown_seconds < 0:
                 raise ValueError("llm provider cooldown_seconds must not be negative")
+            if self.reasoning_field is None:
+                self.reasoning_field = LLM_REASONING_FIELD
+            elif not self.reasoning_field.strip():
+                raise ValueError("llm provider reasoning_field must not be empty")
         if self.timeout_seconds is None:
             self.timeout_seconds = (
                 RESOLVER_TIMEOUT_SECONDS if self.type == "resolver" else LLM_REQUEST_TIMEOUT_SECONDS

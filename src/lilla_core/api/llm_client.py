@@ -102,6 +102,38 @@ def _ensure_system_prompt(
     return [{"role": "system", "content": effective_prompt}, *messages]
 
 
+def _align_reasoning_field(
+    messages: list[dict[str, Any]], provider
+) -> list[dict[str, Any]]:
+    """assistant メッセージの思考を、送り先のプロバイダーのフィールド名へコピーする。
+
+    ツールループの途中でプロバイダーが変わると、前のプロバイダーが返した assistant
+    メッセージの思考が送り先と違う名前のフィールドに載ったまま送られ、思考の送り返しを
+    求めるプロバイダー（DeepSeek など）に拒否される。送り先の `reasoning_field` に思考が
+    無い assistant だけ、ほかの具体プロバイダーの `reasoning_field` を設定順に見て、
+    最初に見つかった思考の文字列をコピーする。元のフィールドは残し、思考がどこにも
+    無ければ何も足さない。渡された messages とその要素は書き換えない。
+    """
+    target = provider.reasoning_field
+    sources = [
+        p.reasoning_field
+        for p in get_config().llm.providers.values()
+        if p.reasoning_field and p.reasoning_field != target
+    ]
+    if not sources:
+        return messages
+    result = []
+    for message in messages:
+        if message.get("role") == "assistant" and not message.get(target):
+            for source in sources:
+                reasoning = message.get(source)
+                if isinstance(reasoning, str) and reasoning:
+                    message = {**message, target: reasoning}
+                    break
+        result.append(message)
+    return result
+
+
 def _resolve_provider(llm_name: str | None):
     """HTTP を出せる具体プロバイダーのキーと設定を返す。
 
@@ -655,6 +687,9 @@ async def _call(
         # Chat 系は system メッセージが無ければ既定のシステムプロンプトを補う
         # （Responses API は補わない）
         system_prompt = await get_config().load_system_prompt()
+    if api == "tools":
+        # ツールループの messages には別のプロバイダーが返した assistant が混ざりうる
+        messages = _align_reasoning_field(messages, provider)
     request = adapter.build_request(
         provider,
         messages,

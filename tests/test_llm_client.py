@@ -1270,3 +1270,152 @@ class TestFailureCooldown:
         with pytest.raises(llm_client.LLMError):
             await llm_client.chat_to_llm("hi", llm_name="grok")
         assert self._unavailable() == ()
+
+
+class TestReasoningField:
+    """送り先の `reasoning_field` への思考のコピー（#445）を検証する。"""
+
+    TOOL_CALLS = [
+        {"id": "c1", "type": "function", "function": {"name": "test_tool", "arguments": "{}"}}
+    ]
+    TOOLS = [{"type": "function", "function": {"name": "test_tool", "parameters": {}}}]
+
+    @pytest.fixture
+    def env(self):
+        """思考のフィールド名が違う 2 つの具体プロバイダーと resolver を持つ設定で送信をモックする。"""
+        providers = {
+            "router": self._provider(None),
+            "sakura": self._provider("reasoning"),
+            "deepseek": self._provider("reasoning_content"),
+        }
+        send = AsyncMock(return_value=self._reply({"role": "assistant", "content": "ok"}))
+        with (
+            patch.object(llm_client, "get_config") as mock_get_config,
+            patch.object(llm_client, "send_http_request", new=send),
+            patch.object(llm_client, "ensure_llm_request_allowed"),
+        ):
+            cfg = mock_get_config.return_value
+            cfg.llm.providers = providers
+            cfg.get_llm_provider.side_effect = lambda name=None: providers[name]
+            yield send
+
+    @staticmethod
+    def _provider(reasoning_field):
+        """`reasoning_field` だけが違うプロバイダー設定のモックを返す。"""
+        return MagicMock(
+            type="openai_compat", url="https://llm.example/v1", model="m", api_key_env=None,
+            extra_params={}, prompt=None, timeout_seconds=300.0, max_retries=0,
+            reasoning_field=reasoning_field, final_reply_provider=None,
+        )
+
+    @staticmethod
+    def _reply(message: dict) -> str:
+        """Chat Completions の応答本文を返す。"""
+        return json.dumps({"choices": [{"message": message}]})
+
+    def _assistant(self, **fields) -> dict:
+        """ツールを呼ぶ assistant メッセージを返す。"""
+        return {"role": "assistant", "content": None, "tool_calls": self.TOOL_CALLS, **fields}
+
+    @staticmethod
+    def _sent(send, index: int = -1) -> list[dict]:
+        """送ったボディの messages を system を除いて返す。"""
+        return send.await_args_list[index].kwargs["data"]["messages"][1:]
+
+    async def _send_to(self, name: str, messages: list[dict]) -> None:
+        """`name` のプロバイダーへ tools 付きで送る。"""
+        await llm_client.chat_to_llm_with_tools(
+            messages, system_prompt="S", tools=self.TOOLS, llm_name=name
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "source", "target"),
+        [
+            ("deepseek", "reasoning", "reasoning_content"),
+            ("sakura", "reasoning_content", "reasoning"),
+        ],
+    )
+    async def test_copies_to_target_field(self, env, name, source, target) -> None:
+        """送り先の名前へコピーし、元のフィールドと呼び出し元の messages は変えない。"""
+        original = self._assistant(**{source: "think"})
+        messages = [{"role": "user", "content": "q"}, original]
+        await self._send_to(name, messages)
+        assert self._sent(env) == [messages[0], {**original, target: "think"}]
+        assert messages[1] is original
+        assert target not in original
+
+    @pytest.mark.parametrize("empty", ["", None])
+    async def test_empty_target_is_filled(self, env, empty) -> None:
+        """送り先のフィールドが空ならコピーで埋める。"""
+        await self._send_to("deepseek", [self._assistant(reasoning="r", reasoning_content=empty)])
+        assert self._sent(env)[0]["reasoning_content"] == "r"
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            {"role": "assistant", "reasoning": "a", "reasoning_content": "b"},
+            {"role": "assistant", "reasoning_content": "b"},
+            {"role": "assistant", "content": "history"},
+            {"role": "assistant", "reasoning": ""},
+            {"role": "assistant", "reasoning": None},
+            {"role": "assistant", "reasoning": {"text": "not a string"}},
+            {"role": "user", "content": "q", "reasoning": "a"},
+        ],
+        ids=["both", "same-field", "history", "empty", "null", "not-string", "user"],
+    )
+    async def test_message_is_unchanged(self, env, message) -> None:
+        """上書き・空フィールドの追加をせず、assistant 以外にも触らない。"""
+        await self._send_to("deepseek", [message])
+        assert self._sent(env) == [message]
+
+    async def test_copy_works_through_reselection_rewrite_and_summary(self, env) -> None:
+        """選び直し・別ループでの書き直し・上限到達時のまとめのどれでもコピーが効く。"""
+        from lilla_core.services import tool_loop
+
+        messages = [{"role": "user", "content": "q"}]
+        sakura_reply = self._reply(self._assistant(reasoning="r1"))
+        ok = self._reply({"role": "assistant", "content": "done"})
+        env.side_effect = [sakura_reply, RuntimeError("boom"), ok, ok, sakura_reply, ok]
+        common = {
+            "system_prompt": "S",
+            "tools": self.TOOLS,
+            "llm_tools": {},
+            "context": {},
+        }
+        with (
+            patch.object(
+                tool_loop, "chat_to_llm_with_tools", new=llm_client.chat_to_llm_with_tools
+            ),
+            patch.object(
+                tool_loop,
+                "execute_tool_call",
+                new=AsyncMock(return_value={"success": True, "data": "d"}),
+            ),
+            patch.object(tool_loop, "LLMError", new=llm_client.LLMError),
+            patch.object(tool_loop, "get_config") as loop_config,
+        ):
+            loop_config.return_value.llm.on_tool_call_limit = "summarize"
+            loop_config.return_value.llm.providers = {
+                "sakura": MagicMock(final_reply_provider="deepseek")
+            }
+            # 1 回目はさくら、2 回目はさくらが失敗して DeepSeek へ選び直す
+            await tool_loop.run_tool_loop(
+                messages, **common, max_iterations=3, llm_name="sakura",
+                reselect_provider=AsyncMock(return_value="deepseek"),
+            )
+            assert "reasoning_content" not in self._sent(env, 1)[1]
+            assert self._sent(env, 2)[1]["reasoning_content"] == "r1"
+            # 同じ messages で別のループを回す（最終応答の書き直し）
+            await tool_loop.run_tool_loop(
+                messages, **common, max_iterations=3, llm_name="deepseek"
+            )
+            assert self._sent(env, 3)[1]["reasoning_content"] == "r1"
+            # さくらで上限に達し、まとめを DeepSeek が書く
+            result = await tool_loop.run_tool_loop(
+                messages, **common, max_iterations=1, llm_name="sakura"
+            )
+        assert result.limit_reached
+        assert "tools" not in env.await_args_list[5].kwargs["data"]
+        assistants = [m for m in self._sent(env, 5) if m["role"] == "assistant"]
+        assert [m["reasoning_content"] for m in assistants] == ["r1", "r1"]
+        assert all("reasoning_content" not in m for m in messages)
