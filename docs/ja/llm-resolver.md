@@ -71,7 +71,7 @@ LLM の応答を待つ上限（秒。既定 300）で、resolver の値は選ば
 
 resolver 型は HTTP を出さないため `url` / `model` / `api_key_env` /
 `extra_params` / `keep_alive` と再試行の設定（`max_retries` など。[LLM 呼び出しの自動再試行](llm-retry.md)）・
-`cooldown_seconds` は書けません。逆に具体プロバイダーは `url` / `model` が必須で、`script` /
+`cooldown_seconds`・`reasoning_field` は書けません。逆に具体プロバイダーは `url` / `model` が必須で、`script` /
 `fallback` / `max_reselections` は書けません。モデルごとのシステムプロンプト追記（`prompt`）も具体プロバイダー側に書きます。resolver に
 書いても起動は失敗せず無視され、選ばれた具体プロバイダーの `prompt` が使われます
 （[プロバイダーごとのシステムプロンプト追記](llm-provider-prompt.md)）。
@@ -149,8 +149,35 @@ def resolve(ctx):
 
 判定モデルの呼び出しのような重い処理は、`ctx.previous_provider` があれば省いて
 前回の名前を返すと、ツールのたびに判定が走るのを避けられます。途中でプロバイダーを
-変えたときにプロバイダー側が受け付けるか（思考モードの切り替えでエラーになるなど）は
-コアでは扱いません。スクリプトとプロバイダー設定の側で合わせてください。
+変えたとき、コアが合わせるのは次の思考のフィールド名だけです。それ以外の理由で
+プロバイダー側が受け付けない場合は、スクリプトとプロバイダー設定の側で合わせてください。
+
+### 思考のフィールド名（`reasoning_field`）
+
+ツール呼び出しを含む応答の思考を、次の送信で送り返すよう求めるプロバイダーがあります
+（DeepSeek の thinking モードは、無いと HTTP 400 を返します）。一方、思考を載せる
+フィールドの名前はプロバイダーによって違います。既定の `reasoning_content` と違う名前を
+使うプロバイダーには、具体プロバイダーのエントリに `reasoning_field` を書いてください。
+
+```yaml
+llm:
+  providers:
+    sakura:
+      type: openai_compat
+      url: "https://api.ai.sakura.ad.jp/v1"
+      model: "gpt-oss-120b"
+      api_key_env: "SAKURA_API_KEY"
+      reasoning_field: reasoning   # 既定は reasoning_content
+```
+
+- ツールループの途中で名前の違うプロバイダーへ変わると、送る直前に、それまでの
+  assistant メッセージの思考を送り先の名前のフィールドへコピーします。元のフィールドは
+  残し、送り先のフィールドに既に思考があれば上書きしません
+- 対象は、`resolve` による切り替え・[失敗後の選び直し](#失敗後の選び直し)・
+  [最終応答の書き直し](llm-final-reply.md)・ツール呼び出しの上限に達したときのまとめです
+- コピーは送るメッセージだけに行い、会話履歴には保存しません
+- 思考を返さないモデルから切り替えたときは、コピーするものが無いので何も足しません。
+  送り先が思考を必須にしていれば、そのエラーになります
 
 ## 失敗後の選び直し
 

@@ -925,3 +925,36 @@ class TestUnavailableProvidersInResolve:
         assert first.failure is None
         assert first.reselection == 0
         assert [u.provider for u in second.unavailable_providers] == ["low"]
+
+
+class TestReasoningFieldConfig:
+    """`reasoning_field` の起動時検証（#445）。"""
+
+    def test_default_and_explicit_value(self, modules):
+        """具体プロバイダーは省略時 `reasoning_content`、書けばその値になる。"""
+        config_mod, _ = modules
+        default = config_mod.LlmProviderConfig(type="ollama", url="u", model="m")
+        explicit = config_mod.LlmProviderConfig(
+            type="openai_compat", url="u", model="m", reasoning_field="reasoning"
+        )
+        assert default.reasoning_field == "reasoning_content"
+        assert explicit.reasoning_field == "reasoning"
+
+    def test_resolver_rejects_reasoning_field(self, modules):
+        """resolver に `reasoning_field` は書けず、省略すれば値も入らない。"""
+        config_mod, _ = modules
+        resolver = config_mod.LlmProviderConfig(type="resolver", script="s.py", fallback="x")
+        assert resolver.reasoning_field is None
+        with pytest.raises(ValidationError, match="reasoning_field"):
+            config_mod.LlmProviderConfig(
+                type="resolver", script="s.py", fallback="x", reasoning_field="reasoning"
+            )
+
+    @pytest.mark.parametrize("value", ["", "  ", 1])
+    def test_invalid_values_fail(self, modules, value):
+        """空文字・文字列以外は起動時に落ちる。"""
+        config_mod, _ = modules
+        with pytest.raises(ValidationError):
+            config_mod.LlmProviderConfig(
+                type="openai_compat", url="u", model="m", reasoning_field=value
+            )
