@@ -5,6 +5,7 @@ LLM に渡す tools パラメータの構築と、tool_call の実行を担う�
 """
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import logging
@@ -45,6 +46,10 @@ MAIN_TOOLSET_TOKEN = _TOOLSET_TOKEN_PREFIX + MAIN_TOOL_SET_NAME
 #: LLM に見せる結果の文字数の上限を、そのツールだけ変えるツール YAML のキー
 #: （全体の既定値は `tools.default_result_max_chars`。使うのは `services/tool_loop.py`）。
 RESULT_MAX_CHARS_KEY = "result_max_chars"
+
+#: `execute()` の実行時間の上限（秒）を、そのツールだけ変えるツール YAML のキー
+#: （全体の既定値は `tools.default_execution_timeout_seconds`）。
+EXECUTION_TIMEOUT_KEY = "execution_timeout_seconds"
 
 # コア自身が実行時にツールコンテキストへ注入する共通キー（フレームワーク側の枠）。
 # 拡張が注入するキーはここに列挙せず、`get_tool_context_providers()` が返す
@@ -241,7 +246,7 @@ def load_llm_tools(
         logger.info("LLM tool loaded: %s (%s)", name, tool_type)
 
     _validate_no_runtime_key_collision(llm_tools)
-    _validate_result_max_chars(llm_tools)
+    _validate_positive_int_options(llm_tools)
 
     return llm_tools
 
@@ -304,10 +309,11 @@ def _validate_no_runtime_key_collision(llm_tools: dict[str, dict]) -> None:
             )
 
 
-def _validate_result_max_chars(llm_tools: dict[str, dict]) -> None:
-    """各ツール YAML の `result_max_chars` が正の整数かを起動時に検証する。
+def _validate_positive_int_options(llm_tools: dict[str, dict]) -> None:
+    """各ツール YAML の正の整数のオプションを起動時に検証する。
 
-    キーが無い、または値が空（None）なら未指定として扱い、全体の既定値に従う。
+    対象は `result_max_chars` と `execution_timeout_seconds`。キーが無い、または値が
+    空（None）なら未指定として扱い、全体の既定値に従う。
 
     Parameters
     ----------
@@ -320,14 +326,14 @@ def _validate_result_max_chars(llm_tools: dict[str, dict]) -> None:
         int 以外・bool・1 未満の値が書かれている場合
     """
     for name, entry in llm_tools.items():
-        value = entry.get("tool_config", {}).get(RESULT_MAX_CHARS_KEY)
-        if value is None:
-            continue
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(
-                f"Tool '{name}' option '{RESULT_MAX_CHARS_KEY}' must be a positive integer: "
-                f"{value!r}"
-            )
+        for key in (RESULT_MAX_CHARS_KEY, EXECUTION_TIMEOUT_KEY):
+            value = entry.get("tool_config", {}).get(key)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"Tool '{name}' option '{key}' must be a positive integer: {value!r}"
+                )
 
 
 def _is_tool_allowed(entry: dict, client_type: str) -> bool:
@@ -622,6 +628,28 @@ def _make_call_tool(llm_tools: dict, context: dict) -> Callable:
     return call_tool
 
 
+def _resolve_execution_timeout(tool_config: dict) -> int | None:
+    """ツールの実行時間の上限（秒）を返す。
+
+    ツール YAML の `execution_timeout_seconds` を優先し、無ければ
+    `tools.default_execution_timeout_seconds`。どちらも無ければ None（上限なし）。
+
+    Parameters
+    ----------
+    tool_config : dict
+        ツールの YAML 設定
+
+    Returns
+    -------
+    int | None
+        上限の秒数。上限なしなら None
+    """
+    value = tool_config.get(EXECUTION_TIMEOUT_KEY)
+    if value is not None:
+        return value
+    return get_config().tools.default_execution_timeout_seconds
+
+
 async def execute_tool_call(
     tool_name: str,
     tool_input: dict,
@@ -647,6 +675,12 @@ async def execute_tool_call(
     直接呼び出しが 0、ネストするたびに 1 増える）。llm_expert 内部から本関数が
     再入された場合も同じ context 経由で notifier が伝播するため、ネストした
     ツール呼び出しも同じ仕組みで通知される。
+
+    実行時間の上限（ツール YAML の ``execution_timeout_seconds``、無ければ
+    ``tools.default_execution_timeout_seconds``）があれば ``execute()`` だけに適用し、
+    超えたら打ち切って失敗結果を返す。入れ子の呼び出しには呼ばれたツールごとの上限が
+    効き、親の上限は子の実行時間も含む。打ち切れるのは非同期の待ちだけで、
+    イベントループを止める同期処理は打ち切れない。
 
     Parameters
     ----------
@@ -707,8 +741,33 @@ async def execute_tool_call(
         await _notify_tool_call(context, tool_name, depth)
         # ツールの中で起きた LLM 呼び出し（llm_expert など）を使用量の記録で
         # このツールに数えられるよう、入口として YAML stem を積む
-        with llm_call_origin(tool_name=yaml_stem):
-            result = await tool_entry["execute"](tool_input, tool_context)
+        timeout_seconds = _resolve_execution_timeout(tool_config)
+        timer = asyncio.timeout(timeout_seconds)
+        try:
+            with llm_call_origin(tool_name=yaml_stem):
+                async with timer:
+                    result = await tool_entry["execute"](tool_input, tool_context)
+        except Exception:
+            # ツール自身の TimeoutError などと区別するため、上限超過かは timer で判定する
+            if not timer.expired():
+                raise
+        # ツールがキャンセルを握りつぶして戻り値を返した場合も、打ち切りとして扱う
+        if timer.expired():
+            logger.warning(
+                "Tool execution timed out and was cancelled (%s): limit=%s seconds",
+                yaml_stem,
+                timeout_seconds,
+            )
+            return {
+                "success": False,
+                "tool_name": tool_name,
+                "summary": "",
+                "data": None,
+                "error": (
+                    f"ツールの実行が {timeout_seconds} 秒の上限を超えたため打ち切りました。"
+                    "処理が途中まで実行された可能性があるため、完了したとは扱わないでください"
+                ),
+            }
         await _save_tool_cache(yaml_stem, tool_input, tool_config, result)
         if isinstance(result, dict):
             result.pop("cache_writes", None)

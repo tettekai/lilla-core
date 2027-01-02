@@ -91,7 +91,9 @@ enabled: false
   skipped, like a missing file.
 - The YAML may set `description` (overrides the schema's description),
   `supported_client_type` (defaults to `"all"`), a `cache` block, `result_max_chars`
-  ([Character limit for tool results](#character-limit-for-tool-results)), and other
+  ([Character limit for tool results](#character-limit-for-tool-results)),
+  `execution_timeout_seconds` ([Time limit for tool execution](#time-limit-for-tool-execution)),
+  and other
   tool-specific keys — the latter must not collide with the runtime context keys
   below (checked at startup; a collision raises at load time).
 
@@ -128,6 +130,37 @@ result_max_chars: 100000
 - Too small a limit drops information that is needed. Give tools that return large results a larger
   limit of their own
 - The limit counts characters, which do not match the number of tokens
+
+### Time limit for tool execution
+
+When a tool hangs, for example while waiting for an external service, the conversation or scheduled
+task keeps waiting too. You can limit how long an LLM tool's `execute()` may run.
+
+```yaml
+# lilla.yaml: default for all tools (seconds; no limit if unset)
+tools:
+  default_execution_timeout_seconds: 120
+```
+
+```yaml
+# Tool YAML: limit for this tool only (takes precedence over the default)
+type: llm_expert
+execution_timeout_seconds: 600
+```
+
+- Both must be an integer of 1 or more. An empty value counts as unset; any other value makes
+  startup fail
+- A tool over the limit is cancelled. No exception escapes; the LLM receives a `success: False`
+  result whose `error` says that the limit was exceeded and that the work may have partly run. The
+  tool name and the limit are logged at WARNING level
+- **Only asynchronous waits can be cancelled.** A tool that blocks the event loop with synchronous
+  work (such as `time.sleep` or a synchronous HTTP client) cannot be stopped. Work handed to another
+  thread (for example with `asyncio.to_thread`) may keep running after the cancellation
+- A tool that writes data may have completed part of its work when it is cancelled
+- Nested calls (`call_tool`, and tools run inside `llm_expert`) are each subject to the called
+  tool's own limit. A parent's limit includes the time spent in its children, so give tools that
+  run an LLM and tools inside, such as `llm_expert`, a longer limit than the default in their YAML
+- The limit applies only to `execute()`, not to the time spent waiting for a command to be approved
 
 ## Tool sets (`tools.sets`)
 
