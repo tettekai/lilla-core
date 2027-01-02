@@ -153,6 +153,10 @@ tools:
       - llm_remember_get
     # search:          # main 以外のセット名は自由（半角英数字と - _ のみ）
     #   - llm_conversation_get
+  # LLM に返すツール結果の文字数の上限（1 以上の整数。既定: 未設定＝上限なし）。超えた分は省き、
+  # 省いたことを示す注記を付ける。文字数はトークン数とは一致しない。大きな結果を返すツールには、
+  # ツール YAML の result_max_chars でツールごとの上限を書ける（こちらを優先する）。
+  # default_result_max_chars: 50000
 
 commands:
   mongodata:

@@ -1395,6 +1395,7 @@ class TestReasoningField:
             patch.object(tool_loop, "get_config") as loop_config,
         ):
             loop_config.return_value.llm.on_tool_call_limit = "summarize"
+            loop_config.return_value.tools.default_result_max_chars = None
             loop_config.return_value.llm.providers = {
                 "sakura": MagicMock(final_reply_provider="deepseek")
             }

@@ -42,6 +42,10 @@ _TOOLSET_TOKEN_PREFIX = "$"
 MAIN_TOOL_SET_NAME = "main"
 MAIN_TOOLSET_TOKEN = _TOOLSET_TOKEN_PREFIX + MAIN_TOOL_SET_NAME
 
+#: LLM に見せる結果の文字数の上限を、そのツールだけ変えるツール YAML のキー
+#: （全体の既定値は `tools.default_result_max_chars`。使うのは `services/tool_loop.py`）。
+RESULT_MAX_CHARS_KEY = "result_max_chars"
+
 # コア自身が実行時にツールコンテキストへ注入する共通キー（フレームワーク側の枠）。
 # 拡張が注入するキーはここに列挙せず、`get_tool_context_providers()` が返す
 # 登録内容から `_validate_no_runtime_key_collision()` が都度導出する。
@@ -237,6 +241,7 @@ def load_llm_tools(
         logger.info("LLM tool loaded: %s (%s)", name, tool_type)
 
     _validate_no_runtime_key_collision(llm_tools)
+    _validate_result_max_chars(llm_tools)
 
     return llm_tools
 
@@ -296,6 +301,32 @@ def _validate_no_runtime_key_collision(llm_tools: dict[str, dict]) -> None:
             raise ValueError(
                 f"Tool '{name}' tool_config collides with runtime common keys: "
                 f"{sorted(collisions)}. Please rename the key(s) on the YAML side."
+            )
+
+
+def _validate_result_max_chars(llm_tools: dict[str, dict]) -> None:
+    """各ツール YAML の `result_max_chars` が正の整数かを起動時に検証する。
+
+    キーが無い、または値が空（None）なら未指定として扱い、全体の既定値に従う。
+
+    Parameters
+    ----------
+    llm_tools : dict
+        load_llm_tools() が構築したツール辞書
+
+    Raises
+    ------
+    ValueError
+        int 以外・bool・1 未満の値が書かれている場合
+    """
+    for name, entry in llm_tools.items():
+        value = entry.get("tool_config", {}).get(RESULT_MAX_CHARS_KEY)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(
+                f"Tool '{name}' option '{RESULT_MAX_CHARS_KEY}' must be a positive integer: "
+                f"{value!r}"
             )
 
 

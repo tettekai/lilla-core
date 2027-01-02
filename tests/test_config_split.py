@@ -222,6 +222,18 @@ class TestToolsConfig:
         with pytest.raises(ValidationError, match="main_available_tools"):
             _config_module.ToolsConfig(main_available_tools=["llm_a"])
 
+    def test_default_result_max_chars(self) -> None:
+        """ツール結果の上限は既定で未設定（上限なし）で、正の整数を書ける。"""
+        assert _config_module.ToolsConfig(sets={"main": []}).default_result_max_chars is None
+        tools = _config_module.ToolsConfig(sets={"main": []}, default_result_max_chars=100)
+        assert tools.default_result_max_chars == 100
+
+    @pytest.mark.parametrize("value", [0, -1, "many"])
+    def test_rejects_invalid_default_result_max_chars(self, value) -> None:
+        """正の整数でない上限は起動時に落とす。"""
+        with pytest.raises(ValidationError, match="default_result_max_chars"):
+            _config_module.ToolsConfig(sets={"main": []}, default_result_max_chars=value)
+
     @pytest.mark.parametrize("name", ["main", "Health", "a-b_c", "123"])
     def test_accepts_valid_set_names(self, name: str) -> None:
         """半角英数字と `-` `_` だけの名前は使える。"""

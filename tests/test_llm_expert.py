@@ -23,6 +23,7 @@ _TOOL_LOOP_MODULE = "lilla_core.services.tool_loop"
 def mock_cfg() -> MagicMock:
     """llm_expert が参照する AppConfig モック。"""
     cfg = MagicMock()
+    cfg.tools.default_result_max_chars = None
     cfg.llm.max_tool_call_iterations = 3
     cfg.env.config_root = Path("/tmp/test_config_root")
     cfg.ui.timezone = "Asia/Tokyo"
@@ -50,6 +51,7 @@ def mock_loader() -> MagicMock:
         ]
     )
     mock.execute_tool_call = AsyncMock()
+    mock.RESULT_MAX_CHARS_KEY = "result_max_chars"
     # 既定では許可リストをそのまま返す（展開の中身はコア側のテストが担保する）
     mock.resolve_available_tools = MagicMock(
         side_effect=lambda entries, llm_tools: list(entries)
@@ -222,6 +224,23 @@ class TestLLMExpertExecute:
         assert result["data"] is None
         # ループは即中断しているので 1 回しか LLM を呼ばない
         assert mock_llm_client.chat_to_llm_with_tools.await_count == 1
+
+    async def test_inner_tool_result_is_truncated(
+        self, llm_expert, mock_cfg: MagicMock, mock_llm_client: MagicMock, mock_loader: MagicMock
+    ) -> None:
+        """専門家の中で呼んだツールの結果にも文字数の上限が効く。"""
+        mock_cfg.tools.default_result_max_chars = 5
+        mock_llm_client.chat_to_llm_with_tools.side_effect = [
+            _tool_call_response(),
+            _stop_response(),
+        ]
+        mock_loader.execute_tool_call.return_value = {"success": True, "data": "x" * 30}
+
+        await llm_expert.execute({"prompt": "q"}, _base_context())
+
+        messages = mock_llm_client.chat_to_llm_with_tools.call_args[0][0]
+        [content] = [m["content"] for m in messages if m["role"] == "tool"]
+        assert content.startswith("x" * 5 + "\n[Tool result truncated")
 
     async def test_max_iterations_returns_success_with_abort_text(
         self,

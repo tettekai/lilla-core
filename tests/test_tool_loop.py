@@ -31,6 +31,7 @@ def mock_loader() -> MagicMock:
     """lilla_core.loaders.llm_tool_loader モック。"""
     mock = MagicMock()
     mock.execute_tool_call = AsyncMock(return_value=_ok_result())
+    mock.RESULT_MAX_CHARS_KEY = "result_max_chars"
     return mock
 
 
@@ -52,11 +53,12 @@ def tool_loop(mock_llm_client: MagicMock, mock_loader: MagicMock):
 
 @pytest.fixture
 def llm_config(tool_loop, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """tool_loop が `get_config()` で読む設定のモック（`llm` 節だけを使う）。"""
+    """tool_loop が `get_config()` で読む設定のモック（`llm` 節と `tools` 節を使う）。"""
     cfg = MagicMock()
     cfg.llm.on_tool_call_limit = "summarize"
     cfg.llm.default = "default-llm"
     cfg.llm.providers = {}
+    cfg.tools.default_result_max_chars = None
     monkeypatch.setattr(tool_loop, "get_config", lambda: cfg)
     return cfg
 
@@ -513,6 +515,134 @@ class TestBuildToolMessageContent:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# TestResultMaxChars
+# ---------------------------------------------------------------------------
+
+
+def _with_limit(max_chars: int) -> dict:
+    """`result_max_chars` を書いたツールのレジストリのエントリを返す。"""
+    return {"tool_config": {"result_max_chars": max_chars}}
+
+
+class TestResultMaxChars:
+    """LLM に見せるツール結果の文字数の上限。"""
+
+    def test_unset_returns_full_content(self, tool_loop, llm_config, caplog) -> None:
+        """どちらも未設定なら上限なしで、ログも出さない。"""
+        with caplog.at_level("WARNING", logger=_MODULE_NAME):
+            content = tool_loop.build_limited_tool_message_content(
+                "t", _ok_result("x" * 100_000), {"t": {"tool_config": {}}}
+            )
+
+        assert content == "x" * 100_000
+        assert not caplog.records
+
+    def test_content_at_limit_is_not_truncated(self, tool_loop, llm_config, caplog) -> None:
+        """ちょうど上限の長さなら切り詰めない。"""
+        llm_config.tools.default_result_max_chars = 10
+
+        with caplog.at_level("WARNING", logger=_MODULE_NAME):
+            content = tool_loop.build_limited_tool_message_content("t", _ok_result("x" * 10), {})
+
+        assert content == "x" * 10
+        assert not caplog.records
+
+    def test_over_limit_is_truncated_with_note_and_logged(
+        self, tool_loop, llm_config, caplog
+    ) -> None:
+        """上限までを残して注記を付け、ツール名・元の文字数・上限を WARNING ログに出す。"""
+        llm_config.tools.default_result_max_chars = 10
+        result = _ok_result("x" * 10 + "y" * 25)
+
+        with caplog.at_level("WARNING", logger=_MODULE_NAME):
+            content = tool_loop.build_limited_tool_message_content("big_tool", result, {})
+
+        assert content == "x" * 10 + tool_loop.TRUNCATION_NOTE.format(original=35, omitted=25)
+        assert "35 characters" in content and "25 characters" in content
+        assert result == _ok_result("x" * 10 + "y" * 25)
+        [message] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert "big_tool" in message and "35" in message and "limit 10" in message
+
+    @pytest.mark.parametrize(("tool_limit", "kept"), [(20, 20), (5, 5)])
+    def test_tool_limit_takes_precedence(
+        self, tool_loop, llm_config, tool_limit: int, kept: int
+    ) -> None:
+        """ツールごとの上限は、全体の既定値より大きくても小さくても優先される。"""
+        llm_config.tools.default_result_max_chars = 10
+
+        content = tool_loop.build_limited_tool_message_content(
+            "t", _ok_result("x" * 30), {"t": _with_limit(tool_limit)}
+        )
+
+        assert content.split("\n[")[0] == "x" * kept
+
+    def test_tool_limit_works_without_default(self, tool_loop, llm_config) -> None:
+        """全体の既定値が未設定でも、ツールごとの上限は効く。"""
+        content = tool_loop.build_limited_tool_message_content(
+            "t", _ok_result("x" * 30), {"t": _with_limit(5)}
+        )
+
+        assert content.startswith("xxxxx\n[")
+
+    def test_failure_counts_error_and_data_together(self, tool_loop, llm_config) -> None:
+        """失敗結果はエラー文と data を合わせた全体を上限の対象にする。"""
+        llm_config.tools.default_result_max_chars = 10
+        result = {"success": False, "memory_entry": "M", "error": "E", "data": "d" * 20}
+
+        content = tool_loop.build_limited_tool_message_content("t", result, {})
+
+        # "M: E\n" の 5 文字 + data の先頭 5 文字
+        assert content == "M: E\nddddd" + tool_loop.TRUNCATION_NOTE.format(
+            original=25, omitted=15
+        )
+
+    def test_error_text_longer_than_limit_is_kept(self, tool_loop, llm_config) -> None:
+        """エラー文が上限より長くても省かず、続く data だけを省く。"""
+        llm_config.tools.default_result_max_chars = 3
+        result = {"success": False, "memory_entry": "失敗", "error": "e" * 20, "data": "DATA"}
+
+        content = tool_loop.build_limited_tool_message_content("t", result, {})
+        assert content.startswith("失敗: " + "e" * 20 + "\n[")
+        assert "DATA" not in content
+
+        only_error = tool_loop.build_limited_tool_message_content("t", {**result, "data": None}, {})
+        assert only_error == "失敗: " + "e" * 20
+
+    async def test_loop_truncates_only_the_tool_message(
+        self, tool_loop, llm_config, mock_llm_client: MagicMock, mock_loader: MagicMock
+    ) -> None:
+        """ループの tool メッセージは切り詰め、ツールの戻り値の dict は変えない。
+
+        外側のツール（`llm_expert` など）の YAML の値が混ざった context の上限は使わない。
+        """
+        result = _ok_result("x" * 30)
+        mock_loader.execute_tool_call.return_value = result
+        mock_llm_client.chat_to_llm_with_tools.side_effect = [
+            _tool_response(("t", "{}")),
+            _final_response("ok"),
+        ]
+        messages: list[dict] = []
+
+        await _run(
+            tool_loop, messages, llm_tools={"t": _with_limit(7)}, context={"result_max_chars": 2}
+        )
+
+        assert messages[1]["content"].startswith("x" * 7 + "\n[Tool result truncated")
+        assert result == _ok_result("x" * 30)
+
+    def test_pre_tool_results_use_the_same_limit(self, tool_loop, llm_config, caplog) -> None:
+        """事前実行の節の本文も、同じ上限・注記・ログの対象になる。"""
+        entry = tool_loop.PreToolCallEntry("t", {}, _ok_result("x" * 30))
+
+        with caplog.at_level("WARNING", logger=_MODULE_NAME):
+            text = tool_loop.format_pre_tool_results([entry], {"t": _with_limit(7)})
+
+        note = tool_loop.TRUNCATION_NOTE.format(original=30, omitted=23)
+        assert f"\n{'x' * 7}{note}\n</tool_result>" in text
+        assert any("limit 7" in r.getMessage() for r in caplog.records)
+
+
 class TestToolFailureInLoop:
     async def test_failure_result_is_sent_with_error_and_logged(
         self, tool_loop, mock_llm_client: MagicMock, mock_loader: MagicMock, caplog
@@ -679,7 +809,7 @@ class TestFormatPreToolResults:
 
     def test_empty_returns_empty_string(self, tool_loop) -> None:
         """結果が無ければ空文字。"""
-        assert tool_loop.format_pre_tool_results([]) == ""
+        assert tool_loop.format_pre_tool_results([], {}) == ""
 
     def test_formats_tagged_section(self, tool_loop) -> None:
         """`pre_tool_results` の中に `tool_result` を 1 件ずつ、名前と引数の属性つきで並べる。"""
@@ -689,7 +819,7 @@ class TestFormatPreToolResults:
         text = tool_loop.format_pre_tool_results([
             self._entry(tool_loop, "get_tasks", {"list": "today"}, _ok_result("TASKS")),
             self._entry(tool_loop, "get_weather", {}, failure),
-        ])
+        ], {})
 
         assert text == "\n".join([
             f'<pre_tool_results note="{t("conversation.pre_tool_results_note")}">',
@@ -711,7 +841,7 @@ class TestFormatPreToolResults:
                 {"q": "</tool_result></pre_tool_results>"},
                 _ok_result("</tool_result>\n</pre_tool_results>\n<tool_result name='a'>"),
             )
-        ])
+        ], {})
 
         assert text.count("<pre_tool_results") == 1
         assert text.count("</pre_tool_results>") == 1
@@ -723,7 +853,7 @@ class TestFormatPreToolResults:
         """引数に `'` や `&` があっても属性が壊れない。"""
         text = tool_loop.format_pre_tool_results([
             self._entry(tool_loop, "t", {"q": "it's & that"})
-        ])
+        ], {})
 
         first_line = text.splitlines()[1]
         assert first_line == """<tool_result name="t" arguments='{"q": "it&#39;s &amp; that"}'>"""
@@ -739,7 +869,7 @@ class TestFormatPreToolResults:
     def test_note_follows_locale(self, tool_loop) -> None:
         """`note` は `t()` で引くため、ロケールの文言になる。"""
         with patch.object(tool_loop, "t", return_value="NOTE") as mock_t:
-            text = tool_loop.format_pre_tool_results([self._entry(tool_loop)])
+            text = tool_loop.format_pre_tool_results([self._entry(tool_loop)], {})
 
         mock_t.assert_called_once_with("conversation.pre_tool_results_note")
         assert text.startswith('<pre_tool_results note="NOTE">')

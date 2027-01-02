@@ -31,7 +31,7 @@ from typing import Any, TypeVar
 from lilla_core.api.llm_client import chat_to_llm_with_tools
 from lilla_core.core.config import get_config
 from lilla_core.core.exceptions import LLMError, LlmSendBlockedError, LlmSendGuardUnavailableError
-from lilla_core.loaders.llm_tool_loader import execute_tool_call
+from lilla_core.loaders.llm_tool_loader import RESULT_MAX_CHARS_KEY, execute_tool_call
 from lilla_core.ui.messages import t
 from lilla_core.utils.datetime_utils import ensure_utc
 from lilla_core.utils.prompt_tags import neutralize_tag
@@ -106,6 +106,14 @@ LIMIT_SUMMARY_INSTRUCTION = (
 )
 
 
+# 上限を超えたツール結果を切り詰めたとき、残した部分の後ろに付ける注記。
+TRUNCATION_NOTE = (
+    "\n[Tool result truncated: the full result was {original} characters, and about {omitted} "
+    "characters were omitted from the end. If you need the omitted part, call the tool again "
+    "with a narrower request. Do not guess what was omitted.]"
+)
+
+
 def build_tool_message_content(result: dict) -> str:
     """tool 実行結果から、LLM へ返す tool メッセージの content 文字列を構築する。
 
@@ -117,14 +125,58 @@ def build_tool_message_content(result: dict) -> str:
     `error` も含める。`memory_entry` と `error` が両方あって異なれば
     `"{memory_entry}: {error}"`、同じか `memory_entry` が無ければ `error` だけにする。
     失敗時にも `data` があれば捨てず、このエラー文の次の行に続ける。成功時は従来どおり。
+
+    文字数の上限はここでは見ない（LLM に見せる経路は `build_limited_tool_message_content`）。
     """
+    return _build_content_parts(result)[0]
+
+
+def _build_content_parts(result: dict) -> tuple[str, int]:
+    """content の全文と、そのうち先頭のエラー文の文字数（エラー文が無ければ 0）を返す。"""
     data = result.get("data")
     if result.get("success") is False and result.get("error"):
         error_text = _build_error_text(result.get("memory_entry"), result.get("error"))
         if not data:
-            return error_text
-        return f"{error_text}\n{_serialize_tool_content(data)}"
-    return _serialize_tool_content(data or result.get("memory_entry") or "")
+            return error_text, len(error_text)
+        return f"{error_text}\n{_serialize_tool_content(data)}", len(error_text)
+    return _serialize_tool_content(data or result.get("memory_entry") or ""), 0
+
+
+def _resolve_result_max_chars(tool_name: str, llm_tools: dict) -> int | None:
+    """ツール結果の文字数の上限を返す（None なら上限なし）。
+
+    ツール YAML の `result_max_chars` を優先し、無ければ `tools.default_result_max_chars`。
+    実行 context には外側のツールの YAML の値が混ざるため、context ではなくレジストリから引く。
+    """
+    tool_config = llm_tools.get(tool_name, {}).get("tool_config") or {}
+    max_chars = tool_config.get(RESULT_MAX_CHARS_KEY)
+    if max_chars is not None:
+        return max_chars
+    return get_config().tools.default_result_max_chars
+
+
+def build_limited_tool_message_content(tool_name: str, result: dict, llm_tools: dict) -> str:
+    """`build_tool_message_content` の文字列を、そのツールの上限で切り詰めて返す。
+
+    上限を超えたら先頭から上限までを残し、元の文字数と省いた文字数の注記（`TRUNCATION_NOTE`。
+    上限には数えない）を末尾に付けて、WARNING ログを出す。失敗結果のエラー文は、上限より
+    長くても省かない。`result` は変えない。
+    """
+    content, error_length = _build_content_parts(result)
+    max_chars = _resolve_result_max_chars(tool_name, llm_tools)
+    if max_chars is None:
+        return content
+    kept = max(max_chars, error_length)
+    if len(content) <= kept:
+        return content
+    logger.warning(
+        "Tool result truncated (%s): original %d characters, limit %d",
+        tool_name,
+        len(content),
+        max_chars,
+    )
+    note = TRUNCATION_NOTE.format(original=len(content), omitted=len(content) - kept)
+    return content[:kept] + note
 
 
 def _build_error_text(memory_entry: Any, error: Any) -> str:
@@ -403,12 +455,13 @@ def _attribute(value: str, quote: str) -> str:
     return value.replace("\r", " ").replace("\n", " ")
 
 
-def format_pre_tool_results(entries: Sequence[PreToolCallEntry]) -> str:
+def format_pre_tool_results(entries: Sequence[PreToolCallEntry], llm_tools: dict) -> str:
     """事前実行の結果を、システムプロンプトの末尾に入れる節にする。
 
     `<pre_tool_results note="…">` の中に、要素ごとに `<tool_result name="…" arguments='…'>`
     を並べる。`note` は UI 文言カタログの `conversation.pre_tool_results_note`。
-    中身は `build_tool_message_content()` の出力そのままで、本文・引数・ツール名に
+    中身は tool メッセージと同じ `build_limited_tool_message_content()` の出力で（文字数の
+    上限も同じ。`llm_tools` はツールごとの上限を引くレジストリ）、本文・引数・ツール名に
     含まれる節のタグは無害化する（ツール結果は外部のデータのため）。
 
     Returns
@@ -423,7 +476,9 @@ def format_pre_tool_results(entries: Sequence[PreToolCallEntry]) -> str:
     for entry in entries:
         name = _attribute(entry.name, '"')
         arguments = _attribute(json.dumps(entry.arguments, ensure_ascii=False, default=str), "'")
-        content = _neutralize_pre_tool_tags(build_tool_message_content(entry.result))
+        content = _neutralize_pre_tool_tags(
+            build_limited_tool_message_content(entry.name, entry.result, llm_tools)
+        )
         lines.append(f"<{PRE_TOOL_RESULT_TAG} name=\"{name}\" arguments='{arguments}'>")
         lines.append(content)
         lines.append(f"</{PRE_TOOL_RESULT_TAG}>")
@@ -506,6 +561,8 @@ async def run_tool_loop(
     引数 JSON が壊れた呼び出しは実行せず、エラー内容を `tool` メッセージで返して続ける。
     ツールが失敗結果（`success: False`）を返したときは、ツール名と `error` を WARNING ログに
     出し、`error` を含めた `tool` メッセージで返して続ける（`build_tool_message_content`）。
+    `tool` メッセージの content は、ツールごとの上限（無ければ全体の既定値）を超えたら
+    切り詰める（`build_limited_tool_message_content`）。
     実行するのは関数名が `tools`（この会話で LLM に渡したツール）にある呼び出しだけで、
     無いもの（ツール名の取り違えやプロンプトインジェクションで指定させられた名前、`tools` が
     空のときの呼び出しすべて）は引数の解釈より先に弾き、`execute_tool_call` を呼ばずに
@@ -617,7 +674,9 @@ async def run_tool_loop(
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc["id"],
-                "content": build_tool_message_content(tool_result),
+                "content": build_limited_tool_message_content(
+                    tool_name, tool_result, llm_tools
+                ),
             })
         result.iterations += 1
 
