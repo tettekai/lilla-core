@@ -11,6 +11,7 @@
 
 - 公式拡張パックに、ウェブ検索・ページ取得の拡張 `web`（`lilla_core.extensions.web`）を足した（#419）。DeepSeek の Search & Fetch API を使う `llm_web_search` / `llm_web_fetch` と、それを使って調べる専門家 `llm_web_expert`（組み込みの `llm_expert` のラッパー。既定のプロンプトを ja / en で同梱）の 3 つのツールを、YAML ごと同梱する。`${CONFIG_ROOT}/extensions/web/extension.yaml` を置いたときだけ読み込み、API キーは環境変数（既定 `DEEPSEEK_API_KEY`）から読む。検索・取得の結果と専門家の回答は `<external_content>` で囲み、指示ではなくデータとして LLM へ渡す。通常会話には、非公開データと外部のページを分けるため `llm_web_expert` だけを `tools.sets.main` に並べる使い方を推奨する。説明は `docs/ja/web.md`
 - LLM に返すツール結果の文字数に上限を付けられるようにした（#279）。全体の既定値は `lilla.yaml` の `tools.default_result_max_chars`、ツールごとの上限はツール YAML の `result_max_chars`（全体の既定値より優先）で、どちらも 1 以上の整数。未設定なら今までどおり上限なし。超えた結果は先頭から上限までを残し、元の文字数と省いた文字数を示す英語の注記を末尾に付けて、WARNING ログを出す。会話・`llm_expert`・ツールの事前実行（`pre_tool_calls`）の結果に効き、失敗結果のエラー文は省かない。ツールの戻り値・ツールキャッシュ・`call_tool` が受け取る結果は切り詰めない。説明は `docs/ja/tools.md`
+- LLM ツールの実行時間に上限を付けられるようにした（#278）。全体の既定値は `lilla.yaml` の `tools.default_execution_timeout_seconds`、ツールごとの上限はツール YAML の `execution_timeout_seconds`（全体の既定値より優先）で、どちらも秒単位の 1 以上の整数。未設定なら今までどおり上限なし。超えたツールは打ち切られ、例外ではなく失敗結果（上限を超えたことと、途中まで実行された可能性があること）が LLM に返り、WARNING ログが出る。入れ子の呼び出し（`call_tool` / `llm_expert` の中）にもツールごとの上限が効く。打ち切れるのは非同期の待ちだけ。説明は `docs/ja/tools.md`
 
 ### Fixed
 

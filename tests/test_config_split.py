@@ -234,6 +234,27 @@ class TestToolsConfig:
         with pytest.raises(ValidationError, match="default_result_max_chars"):
             _config_module.ToolsConfig(sets={"main": []}, default_result_max_chars=value)
 
+    def test_default_execution_timeout_seconds(self) -> None:
+        """ツールの実行時間の上限は既定で未設定（上限なし）で、正の整数を書ける。空も未設定。"""
+        tools = _config_module.ToolsConfig(sets={"main": []})
+        assert tools.default_execution_timeout_seconds is None
+        tools = _config_module.ToolsConfig(
+            sets={"main": []}, default_execution_timeout_seconds=None
+        )
+        assert tools.default_execution_timeout_seconds is None
+        tools = _config_module.ToolsConfig(
+            sets={"main": []}, default_execution_timeout_seconds=120
+        )
+        assert tools.default_execution_timeout_seconds == 120
+
+    @pytest.mark.parametrize("value", [0, -1, 1.5, 30.0, True, "30", "many"])
+    def test_rejects_invalid_default_execution_timeout_seconds(self, value) -> None:
+        """正の整数でない上限は起動時に落とす。"""
+        with pytest.raises(ValidationError, match="default_execution_timeout_seconds"):
+            _config_module.ToolsConfig(
+                sets={"main": []}, default_execution_timeout_seconds=value
+            )
+
     @pytest.mark.parametrize("name", ["main", "Health", "a-b_c", "123"])
     def test_accepts_valid_set_names(self, name: str) -> None:
         """半角英数字と `-` `_` だけの名前は使える。"""

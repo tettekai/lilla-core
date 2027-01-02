@@ -157,6 +157,11 @@ tools:
   # 省いたことを示す注記を付ける。文字数はトークン数とは一致しない。大きな結果を返すツールには、
   # ツール YAML の result_max_chars でツールごとの上限を書ける（こちらを優先する）。
   # default_result_max_chars: 50000
+  # LLM ツールの実行時間の上限（秒。1 以上の整数。既定: 未設定＝上限なし）。超えたら打ち切り、
+  # 失敗結果を LLM に返す。ツール YAML の execution_timeout_seconds でツールごとの上限を書ける
+  # （こちらを優先する）。打ち切れるのは非同期の待ちだけ。llm_expert のように中で LLM とツールを
+  # 回すツールには、ツール YAML で長めの上限を指定する。
+  # default_execution_timeout_seconds: 120
 
 commands:
   mongodata:

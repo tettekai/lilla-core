@@ -1,11 +1,14 @@
 """llm_tool_loader.py のテスト。"""
 from __future__ import annotations
 
+import asyncio
+import logging
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import yaml
 
 
 @pytest.fixture
@@ -14,6 +17,7 @@ def mock_cfg() -> MagicMock:
     cfg = MagicMock()
     cfg.paths.tool_root = Path("/fake/tools")
     cfg.env.config_root = Path("/fake/config")
+    cfg.tools.default_execution_timeout_seconds = None
     return cfg
 
 
@@ -1892,3 +1896,164 @@ class TestNotifyToolCall:
         with pytest.raises(ValueError) as exc_info:
             llm_tool_loader._validate_no_runtime_key_collision(llm_tools)
         assert llm_tool_loader._TOOL_CALL_NOTIFIER_KEY in str(exc_info.value)
+
+
+# ---------------------------------------------------------------------------
+# TestExecuteToolCallTimeout
+# ---------------------------------------------------------------------------
+
+
+def _tool_entry(execute, **tool_config) -> dict:
+    """`execute` と `tool_config` だけを持つレジストリのエントリを作る。"""
+    return {"schema": {}, "execute": execute, "tool_config": tool_config}
+
+
+async def _slow(input, context):
+    """上限を超えるまで待ち続けるツール。"""
+    await asyncio.sleep(10)
+    return {"success": True, "data": "done"}
+
+
+async def _fast(input, context):
+    """すぐに返るツール。"""
+    return {"success": True, "data": "done"}
+
+
+class TestExecuteToolCallTimeout:
+    """ツールの実行時間の上限のテスト。"""
+
+    async def test_timeout_returns_failure_and_logs_warning(
+        self, llm_tool_loader, mock_cfg, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """上限を超えたら打ち切り、例外を出さず失敗結果を返して WARNING を出す。"""
+        mock_cfg.tools.default_execution_timeout_seconds = 0.05
+        with caplog.at_level(logging.WARNING, logger=llm_tool_loader.__name__):
+            result = await llm_tool_loader.execute_tool_call(
+                "slow", {}, {"slow": _tool_entry(_slow)}, {}
+            )
+
+        assert result["success"] is False
+        assert "0.05 秒の上限を超えた" in result["error"]
+        assert "途中まで実行された可能性" in result["error"]
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings == ["Tool execution timed out and was cancelled (slow): limit=0.05 seconds"]
+
+    async def test_within_limit_returns_result(self, llm_tool_loader, mock_cfg) -> None:
+        """上限内に終わればツールの結果をそのまま返す。"""
+        mock_cfg.tools.default_execution_timeout_seconds = 5
+        result = await llm_tool_loader.execute_tool_call(
+            "fast", {}, {"fast": _tool_entry(_fast)}, {}
+        )
+        assert result == {"success": True, "data": "done"}
+
+    async def test_no_limit_by_default(self, llm_tool_loader) -> None:
+        """未設定なら上限なし。"""
+
+        async def execute(input, context):
+            await asyncio.sleep(0.1)
+            return {"success": True}
+
+        assert llm_tool_loader._resolve_execution_timeout({}) is None
+        result = await llm_tool_loader.execute_tool_call(
+            "t", {}, {"t": _tool_entry(execute)}, {}
+        )
+        assert result == {"success": True}
+
+    async def test_tool_setting_overrides_default(self, llm_tool_loader, mock_cfg) -> None:
+        """ツール YAML の上限は全体の既定値より優先される（長くも短くもできる）。"""
+
+        async def execute(input, context):
+            await asyncio.sleep(0.1)
+            return {"success": True}
+
+        mock_cfg.tools.default_execution_timeout_seconds = 0.01
+        longer = _tool_entry(execute, execution_timeout_seconds=5)
+        assert (await llm_tool_loader.execute_tool_call("t", {}, {"t": longer}, {}))["success"]
+
+        mock_cfg.tools.default_execution_timeout_seconds = 5
+        shorter = _tool_entry(_slow, execution_timeout_seconds=0.05)
+        result = await llm_tool_loader.execute_tool_call("t", {}, {"t": shorter}, {})
+        assert result["success"] is False
+
+    async def test_nested_call_uses_childs_own_limit(self, llm_tool_loader) -> None:
+        """入れ子の呼び出しは子の上限で打ち切られ、親は失敗結果を受け取って続行する。"""
+
+        async def parent(input, context):
+            child_result = await context["call_tool"]("child", {})
+            return {"success": True, "data": child_result["error"]}
+
+        llm_tools = {
+            "parent": _tool_entry(parent, execution_timeout_seconds=5),
+            "child": _tool_entry(_slow, execution_timeout_seconds=0.05),
+        }
+        result = await llm_tool_loader.execute_tool_call("parent", {}, llm_tools, {})
+
+        assert result["success"] is True
+        assert "上限を超えた" in result["data"]
+
+    async def test_parent_limit_includes_child_time(self, llm_tool_loader) -> None:
+        """親の上限は子の実行時間も含み、超えたら親が打ち切られる。"""
+
+        async def parent(input, context):
+            await context["call_tool"]("child", {})
+            return {"success": True}
+
+        llm_tools = {
+            "parent": _tool_entry(parent, execution_timeout_seconds=0.05),
+            "child": _tool_entry(_slow, execution_timeout_seconds=5),
+        }
+        result = await llm_tool_loader.execute_tool_call("parent", {}, llm_tools, {})
+
+        assert result["success"] is False
+        assert result["tool_name"] == "parent"
+
+    async def test_tools_own_timeout_error_is_not_reported_as_limit(
+        self, llm_tool_loader
+    ) -> None:
+        """ツール自身が送出した TimeoutError は、上限超過ではなく通常のエラーになる。"""
+
+        async def execute(input, context):
+            raise TimeoutError("http timeout")
+
+        entry = _tool_entry(execute, execution_timeout_seconds=5)
+        result = await llm_tool_loader.execute_tool_call("t", {}, {"t": entry}, {})
+
+        assert result["success"] is False
+        assert "http timeout" in result["error"]
+        assert "上限" not in result["error"]
+
+    async def test_swallowed_cancel_is_still_a_failure(self, llm_tool_loader) -> None:
+        """ツールがキャンセルを握りつぶして成功を返しても、打ち切りとして扱う。"""
+
+        async def execute(input, context):
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                pass
+            return {"success": True}
+
+        entry = _tool_entry(execute, execution_timeout_seconds=0.05)
+        result = await llm_tool_loader.execute_tool_call("t", {}, {"t": entry}, {})
+
+        assert result["success"] is False
+
+
+class TestExecutionTimeoutValidation:
+    """ツール YAML の `execution_timeout_seconds` の起動時検証。"""
+
+    @pytest.mark.parametrize("value", ["0", "-1", "1.5", "true", "'30'"])
+    def test_invalid_value_fails_at_load(
+        self, llm_tool_loader, tmp_path: Path, value: str
+    ) -> None:
+        """正の整数でない値は起動時に落とす。"""
+        with pytest.raises(ValueError, match="llm_big.*execution_timeout_seconds"):
+            llm_tool_loader._validate_positive_int_options(
+                {"llm_big": {"tool_config": {"execution_timeout_seconds": yaml.safe_load(value)}}}
+            )
+
+    @pytest.mark.parametrize("value", [None, 1, 600])
+    def test_valid_value_passes(self, llm_tool_loader, value) -> None:
+        """未指定（空）と正の整数は通す。"""
+        llm_tool_loader._validate_positive_int_options(
+            {"llm_big": {"tool_config": {"execution_timeout_seconds": value}}}
+        )

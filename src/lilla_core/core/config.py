@@ -524,10 +524,16 @@ class ToolsConfig(BaseModel):
     `default_result_max_chars` は、LLM に見せるツール結果の文字数の上限の既定値（1 以上。
     未設定なら上限なし）。ツール YAML の `result_max_chars` があればそちらを優先する。
     切り詰めは `services/tool_loop.py` が行う。
+
+    `default_execution_timeout_seconds` は、LLM ツールの `execute()` の実行時間の上限の
+    既定値（秒。1 以上の整数。未設定なら上限なし）。ツール YAML の
+    `execution_timeout_seconds` があればそちらを優先する。打ち切りは
+    `loaders/llm_tool_loader.py` の `execute_tool_call()` が行う。
     """
 
     sets: dict[str, list[str]] = {}
     default_result_max_chars: int | None = Field(default=None, gt=0)
+    default_execution_timeout_seconds: int | None = Field(default=None, gt=0, strict=True)
 
     @model_validator(mode="before")
     @classmethod
