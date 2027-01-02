@@ -77,7 +77,8 @@ enabled: false
   `memory_entry` and `error` differ it is `"{memory_entry}: {error}"`, otherwise just
   `error` (with any `data` following on the next line). Put the details the LLM needs to fix its
   input (what is wrong and how to fix it) in `error`. A failure result is also logged
-  at WARNING level with the tool name and `error`.
+  at WARNING level with the tool name and `error`. If a character limit is configured, anything
+  beyond it is omitted ([Character limit for tool results](#character-limit-for-tool-results)).
 - If the YAML's `type` is `self`, the loader skips searching `TOOL_ROOT` and instead
   loads the `.py` file next to the YAML with the same stem.
 - If the YAML's `type` contains a dot (`type: lilla_google_calendar.tools.calendar_get`),
@@ -89,9 +90,44 @@ enabled: false
   check applies. An import failure is logged as a warning and only that tool is
   skipped, like a missing file.
 - The YAML may set `description` (overrides the schema's description),
-  `supported_client_type` (defaults to `"all"`), a `cache` block, and other
+  `supported_client_type` (defaults to `"all"`), a `cache` block, `result_max_chars`
+  ([Character limit for tool results](#character-limit-for-tool-results)), and other
   tool-specific keys — the latter must not collide with the runtime context keys
   below (checked at startup; a collision raises at load time).
+
+### Character limit for tool results
+
+When a tool returns a larger result than expected, the LLM call can fail by exceeding the context
+length, or token usage can grow a lot. You can limit the number of characters of a result shown to
+the LLM.
+
+```yaml
+# lilla.yaml: default for all tools (no limit if unset)
+tools:
+  default_result_max_chars: 50000
+```
+
+```yaml
+# Tool YAML: limit for this tool only (takes precedence over the default)
+type: llm_weather
+result_max_chars: 100000
+```
+
+- Both must be an integer of 1 or more. Any other value makes startup fail
+- A result over the limit keeps its beginning up to the limit, followed by an English note giving the
+  original length and the number of characters omitted (the note does not count toward the limit). The
+  tool name, original length and limit are logged at WARNING level
+- This applies to tool messages in conversations and in `llm_expert`, and to the results of
+  [tools run beforehand](extensions.md#running-tools-beforehand-pre_tool_calls). The tool's return
+  value itself, the tool cache, and results received through `call_tool` are not truncated
+- The error text of a failure result is never omitted, even if it is longer than the limit. Only the
+  `data` that follows it is omitted
+- A JSON result is cut partway, so it is no longer valid JSON. Fields near the end of the result, such
+  as `next_offset`, are omitted too. For tools that have their own way to read the rest (such as
+  `llm_file_read`), set a value larger than the tool's own limit
+- Too small a limit drops information that is needed. Give tools that return large results a larger
+  limit of their own
+- The limit counts characters, which do not match the number of tokens
 
 ## Tool sets (`tools.sets`)
 

@@ -17,6 +17,7 @@ _TOOL_LOOP_MODULE = "lilla_core.services.tool_loop"
 def mock_cfg() -> MagicMock:
     """conversation_service が参照する AppConfig モック。"""
     cfg = MagicMock()
+    cfg.tools.default_result_max_chars = None
     cfg.llm.max_tool_call_iterations = 3
     cfg.llm.default = "default-llm"
     cfg.llm.providers = {}
@@ -2111,7 +2112,7 @@ class TestPreToolCalls:
         section = tool_loop.format_pre_tool_results([
             tool_loop.PreToolCallEntry("climate", {}, results[0]),
             tool_loop.PreToolCallEntry("light", {"level": 3}, results[1]),
-        ])
+        ], {})
         assert self.system_prompts[0] == f"test system prompt\n\n{section}"
         # 会話履歴へは保存しない
         mock_memory_manager_instance.add_conversation.assert_not_awaited()

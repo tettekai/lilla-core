@@ -520,9 +520,14 @@ class ToolsConfig(BaseModel):
     落とす（黙ってツール無しにしない）。セット名の形式と `main` の有無だけをここで検証し、参照の展開・
     循環や未知のセット名・未ロードのツール名の検出は `loaders/llm_tool_loader.py` の
     `resolve_available_tools()` / `validate_tool_sets()` が行う。
+
+    `default_result_max_chars` は、LLM に見せるツール結果の文字数の上限の既定値（1 以上。
+    未設定なら上限なし）。ツール YAML の `result_max_chars` があればそちらを優先する。
+    切り詰めは `services/tool_loop.py` が行う。
     """
 
     sets: dict[str, list[str]] = {}
+    default_result_max_chars: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="before")
     @classmethod

@@ -1086,6 +1086,34 @@ class TestExecuteToolCall:
 class TestExecuteToolCallCallToolInjection:
     """context["call_tool"] 注入と深さガードのテスト。"""
 
+    async def test_result_max_chars_does_not_truncate_results(self, llm_tool_loader) -> None:
+        """`result_max_chars` は call_tool が受け取る結果・戻り値・キャッシュを切り詰めない。"""
+        mock_repo = MagicMock()
+        mock_repo.set = AsyncMock()
+        received = {}
+
+        async def execute_b(input, context):
+            return {"success": True, "data": "x" * 50}
+
+        async def execute_a(input, context):
+            received.update(await context["call_tool"]("tool_b", {}))
+            return {"success": True, "data": received["data"]}
+
+        config = {"result_max_chars": 5, "cache": {"mode": "enable"}}
+        llm_tools = {
+            "tool_a": {"schema": {}, "execute": execute_a, "tool_config": config},
+            "tool_b": {"schema": {}, "execute": execute_b, "tool_config": config},
+        }
+        mock_module = MagicMock(get_tool_cache_repo=lambda: mock_repo)
+        with patch.dict(
+            sys.modules, {"lilla_core.repository.tool_cache_repository": mock_module}
+        ):
+            result = await llm_tool_loader.execute_tool_call("tool_a", {}, llm_tools, {})
+
+        assert received["data"] == "x" * 50
+        assert result["data"] == "x" * 50
+        assert [call.args[2] for call in mock_repo.set.call_args_list] == ["x" * 50] * 2
+
     async def test_tool_can_call_another_tool_via_call_tool(self, llm_tool_loader) -> None:
         """ツールAが context["call_tool"] 経由でツールBを呼び、結果がAに反映される。"""
         async def execute_b(input, context):
@@ -1513,6 +1541,30 @@ class TestValidateNoRuntimeKeyCollision:
 
         result = llm_tool_loader.load_llm_tools(tool_roots=[tool_root], config_root=config_root)
         assert "llm_google_calendar_get" in result
+
+    def test_result_max_chars_is_loaded(
+        self, llm_tool_loader, tool_root: Path, config_root: Path
+    ) -> None:
+        """正の整数の `result_max_chars` は、共通キーと衝突せず tool_config に載る。"""
+        _write_py(tool_root / "x", "llm_big.py", {"name": "big"})
+        _write_yaml(config_root / "tools", "llm_big.yaml", "type: llm_big\nresult_max_chars: 100\n")
+
+        result = llm_tool_loader.load_llm_tools(tool_roots=[tool_root], config_root=config_root)
+
+        assert result["llm_big"]["tool_config"]["result_max_chars"] == 100
+
+    @pytest.mark.parametrize("value", ["0", "-1", "true", "1.5", "'100'"])
+    def test_invalid_result_max_chars_fails_at_load(
+        self, llm_tool_loader, tool_root: Path, config_root: Path, value: str
+    ) -> None:
+        """正の整数でない `result_max_chars` は起動時に落とす。"""
+        _write_py(tool_root / "x", "llm_big.py", {"name": "big"})
+        _write_yaml(
+            config_root / "tools", "llm_big.yaml", f"type: llm_big\nresult_max_chars: {value}\n"
+        )
+
+        with pytest.raises(ValueError, match="llm_big.*result_max_chars"):
+            llm_tool_loader.load_llm_tools(tool_roots=[tool_root], config_root=config_root)
 
     def test_validate_function_raises_on_collision(
         self, llm_tool_loader, provider_registry

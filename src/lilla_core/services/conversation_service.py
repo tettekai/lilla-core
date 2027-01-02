@@ -424,7 +424,7 @@ async def _run_conversation(
             llm_tools=llm_tools,
             context=context,
         )
-        section = format_pre_tool_results(pre_result.entries)
+        section = format_pre_tool_results(pre_result.entries, llm_tools)
         if section:
             system_prompt = f"{system_prompt}\n\n{section}" if system_prompt else section
 
